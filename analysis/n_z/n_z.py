@@ -29,29 +29,15 @@ from scipy.special import gamma, gammaincc, gammainc
 from astropy.cosmology import FlatLambdaCDM
 from astropy import units as u
 
-# --- repo paths: figures -> plots/n_z/, small outputs -> results/n_z/,
-# local data/caches -> $WAVES_DATA (default: <repo>/data, git-ignored)
-import os
+# --- shared project setup (analysis/common): repo paths + plot style
+import sys
 from pathlib import Path
-_HERE = Path(globals().get('__file__', Path.cwd() / '_')).resolve().parent
-REPO_DIR = next((p for p in (_HERE, *_HERE.parents) if (p / '.git').exists()), _HERE)
-PLOT_DIR = REPO_DIR / 'plots' / 'n_z'
-RESULTS_DIR = REPO_DIR / 'results' / 'n_z'
-DATA_DIR = Path(os.environ.get('WAVES_DATA', REPO_DIR / 'data'))
-
-
-def plot_path(name):
-    """Bare file names go to PLOT_DIR; names with a directory are kept."""
-    p = Path(name)
-    if p.parent != Path('.'):
-        return p
-    PLOT_DIR.mkdir(parents=True, exist_ok=True)
-    return PLOT_DIR / p
-
-
-def results_path(name):
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    return RESULTS_DIR / name
+sys.path.insert(0, str(Path(globals().get('__file__', Path.cwd() / '_'))
+                       .resolve().parents[1]))
+from common.paths import DATA_DIR, topic_paths  # noqa: E402
+from common.style import use_mnras_style, COL_W, PAGE_W  # noqa: E402
+PLOT_DIR, RESULTS_DIR, plot_path, results_path = topic_paths('n_z')
+use_mnras_style()
 # ---------------------------------------------------------------------------
 
 # ============================== settings ==============================

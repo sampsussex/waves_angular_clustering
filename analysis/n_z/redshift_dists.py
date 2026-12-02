@@ -7,29 +7,15 @@ from astropy.cosmology import LambdaCDM
 from astropy import units as u
 import matplotlib.pyplot as plt
 
-# --- repo paths: figures -> plots/n_z/, small outputs -> results/n_z/,
-# local data/caches -> $WAVES_DATA (default: <repo>/data, git-ignored)
-import os
+# --- shared project setup (analysis/common): repo paths + plot style
+import sys
 from pathlib import Path
-_HERE = Path(globals().get('__file__', Path.cwd() / '_')).resolve().parent
-REPO_DIR = next((p for p in (_HERE, *_HERE.parents) if (p / '.git').exists()), _HERE)
-PLOT_DIR = REPO_DIR / 'plots' / 'n_z'
-RESULTS_DIR = REPO_DIR / 'results' / 'n_z'
-DATA_DIR = Path(os.environ.get('WAVES_DATA', REPO_DIR / 'data'))
-
-
-def plot_path(name):
-    """Bare file names go to PLOT_DIR; names with a directory are kept."""
-    p = Path(name)
-    if p.parent != Path('.'):
-        return p
-    PLOT_DIR.mkdir(parents=True, exist_ok=True)
-    return PLOT_DIR / p
-
-
-def results_path(name):
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    return RESULTS_DIR / name
+sys.path.insert(0, str(Path(globals().get('__file__', Path.cwd() / '_'))
+                       .resolve().parents[1]))
+from common.paths import DATA_DIR, topic_paths  # noqa: E402
+from common.style import use_mnras_style, COL_W, PAGE_W  # noqa: E402
+PLOT_DIR, RESULTS_DIR, plot_path, results_path = topic_paths('n_z')
+use_mnras_style()
 # ---------------------------------------------------------------------------
 
 
@@ -1830,14 +1816,7 @@ class GeneralNzFitter:
         n_slices = len(self.results)
         colours = plt.get_cmap(cmap)(np.linspace(0.0, 0.9, n_slices))
 
-        with plt.rc_context({
-            "font.family": "serif",
-            "mathtext.fontset": "dejavuserif",
-            "axes.linewidth": 0.8,
-            "xtick.direction": "in", "ytick.direction": "in",
-            "xtick.top": True, "ytick.right": True,
-            "xtick.minor.visible": True, "ytick.minor.visible": True,
-        }):
+        with plt.rc_context():   # shared style (common.style)
             fig, ax = plt.subplots(figsize=(7.0, 5.0))
 
             slice_handles = []
@@ -1883,8 +1862,8 @@ class GeneralNzFitter:
 
             #ax.set_yscale(yscale)
             ax.set_xlim(0.0, z_plot_max)
-            ax.set_xlabel(r"redshift $z$", fontsize=12)
-            ax.set_ylabel(r"$\mathrm{d}N/\mathrm{d}z\;\;[\mathrm{deg}^{-2}]$", fontsize=12)
+            ax.set_xlabel(r"redshift $z$")
+            ax.set_ylabel(r"$\mathrm{d}N/\mathrm{d}z\;\;[\mathrm{deg}^{-2}]$")
 
             # legend 1: colour -> magnitude slice
             leg1 = ax.legend(handles=slice_handles, loc="upper right", fontsize=8,
@@ -2013,14 +1992,7 @@ class GeneralNzFitter:
         n_slices = len(self.results)
         colours = plt.get_cmap(cmap)(np.linspace(0.0, 0.9, n_slices))
 
-        with plt.rc_context({
-            "font.family": "serif",
-            "mathtext.fontset": "dejavuserif",
-            "axes.linewidth": 0.8,
-            "xtick.direction": "in", "ytick.direction": "in",
-            "xtick.top": True, "ytick.right": True,
-            "xtick.minor.visible": True, "ytick.minor.visible": True,
-        }):
+        with plt.rc_context():   # shared style (common.style)
             fig, ax = plt.subplots(figsize=(7.0, 5.0))
 
             slice_handles = []
@@ -2092,9 +2064,8 @@ class GeneralNzFitter:
             ax.set_yscale(yscale)
             ax.set_xlim(0.0, z_plot_max)
             ax.set_ylim(bottom=0.0 if yscale == "linear" else None)
-            ax.set_xlabel(r"redshift $z$", fontsize=12)
-            ax.set_ylabel(r"$n(z) = N^{-1}\,\mathrm{d}N/\mathrm{d}z$",
-                          fontsize=12)
+            ax.set_xlabel(r"redshift $z$")
+            ax.set_ylabel(r"$n(z) = N^{-1}\,\mathrm{d}N/\mathrm{d}z$")
             ax.annotate(rf"unit area over $0 < z < {norm_zmax:g}$",
                         xy=(0.02, 0.02), xycoords="axes fraction",
                         fontsize=8, color="0.35")

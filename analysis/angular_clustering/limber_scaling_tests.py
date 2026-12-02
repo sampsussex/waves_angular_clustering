@@ -30,7 +30,6 @@ Layout
 import os
 import re
 import sys
-import shutil
 import pickle
 import numpy as np
 import matplotlib.pyplot as plt
@@ -38,105 +37,22 @@ from matplotlib.lines import Line2D
 from matplotlib.ticker import MaxNLocator
 
 # ---------------------------------------------------------------------------
-# Style
+# Style: shared with every script, see analysis/common/style.py
 # ---------------------------------------------------------------------------
-style1 = {
-    'lines.linewidth': 3, 'lines.antialiased': True,
-    'text.usetex': True, 'font.size': 16.0, 'font.family': 'serif',
-    'axes.linewidth': 1, 'axes.titlesize': 'x-large', 'axes.labelsize': 'large',
-    'axes.spines.top': True, 'axes.spines.right': True,
-    'xtick.major.size': 6, 'xtick.minor.size': 4,
-    'xtick.major.width': 1.5, 'xtick.minor.width': 1.5,
-    'xtick.major.pad': 6, 'xtick.minor.pad': 6,
-    'xtick.labelsize': 'medium', 'xtick.direction': 'in', 'xtick.top': True,
-    'ytick.major.size': 6, 'ytick.minor.size': 4,
-    'ytick.major.width': 1.5, 'ytick.minor.width': 1.5,
-    'ytick.major.pad': 6, 'ytick.minor.pad': 6,
-    'ytick.labelsize': 'medium', 'ytick.direction': 'in', 'ytick.right': True,
-    'legend.fancybox': True, 'legend.fontsize': 'large',
-    'legend.scatterpoints': 5, 'legend.loc': 'best',
-    'figure.titlesize': 'large',
-    'image.cmap': 'inferno', 'image.origin': 'lower',
-    'savefig.format': 'png',
-}
-
-# MNRAS: 9pt body text, 240pt column, 504pt page. Text in figures should be
-# ~7-9pt at printed size, so style1 is scaled down to suit.
-COL_W = 240 / 72.27     # 3.32 in, single column
-PAGE_W = 504 / 72.27    # 6.97 in, full page width
-
-mnras = {
-    'font.size': 9, 'axes.labelsize': 9, 'axes.titlesize': 9,
-    'xtick.labelsize': 8, 'ytick.labelsize': 8,
-    'legend.fontsize': 7, 'legend.numpoints': 1,
-    'legend.handlelength': 1.5, 'legend.handletextpad': 0.4,
-    'legend.borderpad': 0.3, 'legend.labelspacing': 0.25,
-    'legend.columnspacing': 0.8, 'legend.framealpha': 0.9,
-    'lines.linewidth': 1.2, 'lines.markersize': 3, 'errorbar.capsize': 0,
-    'axes.linewidth': 0.8,
-    'xtick.major.size': 4, 'xtick.minor.size': 2,
-    'ytick.major.size': 4, 'ytick.minor.size': 2,
-    'xtick.major.width': 0.8, 'xtick.minor.width': 0.6,
-    'ytick.major.width': 0.8, 'ytick.minor.width': 0.6,
-    'xtick.major.pad': 3, 'xtick.minor.pad': 3,
-    'ytick.major.pad': 3, 'ytick.minor.pad': 3,
-    'xtick.minor.visible': True, 'ytick.minor.visible': True,
-    'savefig.dpi': 300, 'savefig.bbox': 'tight', 'savefig.pad_inches': 0.02,
-}
+# shared project setup (analysis/common): paths + plot style
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(globals().get('__file__', Path.cwd() / '_'))
+                       .resolve().parents[1]))
+from common.style import (style1, mnras, COL_W, PAGE_W,  # noqa: E402,F401
+                          use_mnras_style as _use_style, mag_label,
+                          sort_labels, slice_colours, relabel_legend,
+                          no_grid as _no_grid)
 
 
 def use_mnras_style(use_tex=True):
-    """Apply style1 + MNRAS overrides. Falls back to mathtext if no latex."""
-    if use_tex and shutil.which('latex') is None:
-        print('latex not found on PATH -> falling back to mathtext')
-        use_tex = False
-    plt.rcParams.update(style1)
-    plt.rcParams.update(mnras)
-    plt.rcParams.update({'text.usetex': use_tex, 'mathtext.fontset': 'cm',
-                         'font.serif': ['Computer Modern Roman',
-                                        'DejaVu Serif']})
-    return use_tex
-
-
-# ---------------------------------------------------------------------------
-# Small helpers
-# ---------------------------------------------------------------------------
-_MAG_RE = re.compile(r'([-\d.]+)\s*<\s*([A-Za-z]+)\s*<\s*([-\d.]+)')
-
-
-def mag_label(label):
-    """'16<Z<17.5' -> '$16 < Z < 17.5$' (a bare '<' renders wrongly in LaTeX)."""
-    m = _MAG_RE.search(str(label))
-    if m:
-        lo, band, hi = m.groups()
-        return rf'${lo} < {band} < {hi}$'
-    return label if '$' in str(label) else rf'${label}$'
-
-
-def _mag_lo(label):
-    m = _MAG_RE.search(str(label))
-    return float(m.group(1)) if m else np.inf
-
-
-def sort_labels(labels):
-    """Unique labels sorted by the bright magnitude edge."""
-    return sorted(set(labels), key=lambda l: (_mag_lo(l), str(l)))
-
-
-def slice_colours(labels, cmap='inferno', lo=0.1, hi=0.8):
-    """One colour per slice (sorted by magnitude), shared by all figures.
-    lo/hi trim the near-black / near-white ends of the colour map."""
-    labels = sort_labels(labels)
-    cm = plt.get_cmap(cmap)
-    xs = np.linspace(lo, hi, max(len(labels), 1))
-    return {l: cm(x) for l, x in zip(labels, xs)}
-
-
-def relabel_legend(ax, **kw):
-    """Rebuild an axis legend with magnitude-slice labels only."""
-    handles, labels = ax.get_legend_handles_labels()
-    if handles:
-        ax.legend(handles, [mag_label(l) for l in labels], **kw)
+    """Shared style; LaTeX on by default for the paper figures."""
+    return _use_style(use_tex)
 
 
 def percentiles(X, axis=0):
@@ -164,12 +80,6 @@ def save_results(path, products):
 def load_results(path):
     with open(path, 'rb') as fh:
         return pickle.load(fh)
-
-
-def _no_grid(*axes):
-    for a in axes:
-        if a is not None:
-            a.grid(False)
 
 
 # ---------------------------------------------------------------------------
@@ -1744,30 +1654,9 @@ def run(clustering_results, plot_dir, tag='WWC', region='WWC',
     acp.write_tables(maddox=f'maddox_{tag}', eta=f'eta_{tag}')
     acp.save_products('maddox_results.pkl')
     return acp
-# --- repo paths: figures -> plots/angular_clustering/, small outputs -> results/angular_clustering/,
-# local data/caches -> $WAVES_DATA (default: <repo>/data, git-ignored)
-import os
-from pathlib import Path
-_HERE = Path(globals().get('__file__', Path.cwd() / '_')).resolve().parent
-REPO_DIR = next((p for p in (_HERE, *_HERE.parents) if (p / '.git').exists()), _HERE)
-PLOT_DIR = REPO_DIR / 'plots' / 'angular_clustering'
-RESULTS_DIR = REPO_DIR / 'results' / 'angular_clustering'
-DATA_DIR = Path(os.environ.get('WAVES_DATA', REPO_DIR / 'data'))
+from common.paths import topic_paths  # noqa: E402
+PLOT_DIR, RESULTS_DIR, plot_path, results_path = topic_paths('angular_clustering')
 
-
-def plot_path(name):
-    """Bare file names go to PLOT_DIR; names with a directory are kept."""
-    p = Path(name)
-    if p.parent != Path('.'):
-        return p
-    PLOT_DIR.mkdir(parents=True, exist_ok=True)
-    return PLOT_DIR / p
-
-
-def results_path(name):
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    return RESULTS_DIR / name
-# ---------------------------------------------------------------------------
 
 results_dir = '/mnt/astro-xcs/shared/sp624_backup/angular_clustering_waves/202620307_magslices_total_mask++_final_yesmask_det16/'
 plot_dir = str(PLOT_DIR)

@@ -8,6 +8,8 @@ comparisons with the SHARKS and Magneticum mocks.
 
 ```
 analysis/                 code and notebooks, one folder per topic
+  common/                 shared by every script: paths.py (repo paths) and
+                          style.py (the MNRAS plot style, slice labels/colours)
   angular_clustering/     w(θ) pipeline (angular_clustering.py, run_waves_wide.py)
                           and the Limber/Maddox scaling tests
   detector_16/            VIKING chip-16 footprints and stacked-density checks
@@ -43,3 +45,12 @@ python analysis/xi_r/w_theta_magneticum.py       # -> $WAVES_DATA/magneticum/wth
 python analysis/xi_r/compare_magneticum.py --make-nz   # on the machine with the catalogue
 python analysis/xi_r/compare_magneticum.py       # -> plots/xi_r/magneticum/
 ```
+
+## Plot style
+
+All figures use one style, defined in `analysis/common/style.py`: the
+`limber_scaling_tests` MNRAS style, which is `style1` with MNRAS sizes on top.
+Scripts call `use_mnras_style()` once. Size paper figures with `COL_W` (single
+column) or `PAGE_W` (full page). The paper-figure modules pass `use_tex=True`
+for real LaTeX. Everything else uses mathtext with Computer Modern, which looks
+the same but doesn't break on labels containing `_` or `%`.

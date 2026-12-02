@@ -51,7 +51,6 @@ import os
 import re
 import glob
 import math
-import shutil
 import pickle
 import argparse
 import numpy as np
@@ -64,112 +63,28 @@ from scipy.special import (beta as _beta, betainc as _betainc,
 
 _trapz = np.trapezoid if hasattr(np, 'trapezoid') else np.trapz
 
-REPO_DIR = os.path.dirname(os.path.dirname(os.path.dirname(
-    os.path.abspath(__file__))))
-DATA_DIR = os.environ.get('WAVES_DATA', os.path.join(REPO_DIR, 'data'))
-XI_DIR = os.path.join(DATA_DIR, 'magneticum', 'xi_output')
-W_DIR = os.path.join(DATA_DIR, 'magneticum', 'wtheta_output')
-NZ_FILE = os.path.join(DATA_DIR, 'magneticum', 'nz_magneticum.npz')
-PLOT_DIR = os.path.join(REPO_DIR, 'plots', 'xi_r', 'magneticum')
+# shared project setup (analysis/common): paths + plot style
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(globals().get('__file__', Path.cwd() / '_'))
+                       .resolve().parents[1]))
+from common.paths import DATA_DIR, topic_paths  # noqa: E402
+from common.style import (COL_W, PAGE_W, use_mnras_style,  # noqa: E402
+                          mag_label, slice_colours, no_grid as _no_grid)
+
+XI_DIR = str(DATA_DIR / 'magneticum' / 'xi_output')
+W_DIR = str(DATA_DIR / 'magneticum' / 'wtheta_output')
+NZ_FILE = str(DATA_DIR / 'magneticum' / 'nz_magneticum.npz')
+PLOT_DIR = str(topic_paths('xi_r')[0] / 'magneticum')
 PARQUET = '/mnt/lustre/projects/astro/general/sp624/magneticum/galaxies.parquet'
 MAG_COL, Z_COL = 'm_z', 'z_true'
 OM0 = 0.272                        # Magneticum WMAP7
 
 # ---------------------------------------------------------------------------
-# Style (as limber_scaling_tests.py)
+# Plot helpers (style itself: analysis/common/style.py)
 # ---------------------------------------------------------------------------
-style1 = {
-    'lines.linewidth': 3, 'lines.antialiased': True,
-    'text.usetex': True, 'font.size': 16.0, 'font.family': 'serif',
-    'axes.linewidth': 1, 'axes.titlesize': 'x-large', 'axes.labelsize': 'large',
-    'axes.spines.top': True, 'axes.spines.right': True,
-    'xtick.major.size': 6, 'xtick.minor.size': 4,
-    'xtick.major.width': 1.5, 'xtick.minor.width': 1.5,
-    'xtick.major.pad': 6, 'xtick.minor.pad': 6,
-    'xtick.labelsize': 'medium', 'xtick.direction': 'in', 'xtick.top': True,
-    'ytick.major.size': 6, 'ytick.minor.size': 4,
-    'ytick.major.width': 1.5, 'ytick.minor.width': 1.5,
-    'ytick.major.pad': 6, 'ytick.minor.pad': 6,
-    'ytick.labelsize': 'medium', 'ytick.direction': 'in', 'ytick.right': True,
-    'legend.fancybox': True, 'legend.fontsize': 'large',
-    'legend.scatterpoints': 5, 'legend.loc': 'best',
-    'figure.titlesize': 'large',
-    'image.cmap': 'inferno', 'image.origin': 'lower',
-    'savefig.format': 'png',
-}
-COL_W = 240 / 72.27     # MNRAS single column
-PAGE_W = 504 / 72.27    # MNRAS full page
-mnras = {
-    'font.size': 9, 'axes.labelsize': 9, 'axes.titlesize': 9,
-    'xtick.labelsize': 8, 'ytick.labelsize': 8,
-    'legend.fontsize': 7, 'legend.numpoints': 1,
-    'legend.handlelength': 1.5, 'legend.handletextpad': 0.4,
-    'legend.borderpad': 0.3, 'legend.labelspacing': 0.25,
-    'legend.columnspacing': 0.8, 'legend.framealpha': 0.9,
-    'lines.linewidth': 1.2, 'lines.markersize': 3, 'errorbar.capsize': 0,
-    'axes.linewidth': 0.8,
-    'xtick.major.size': 4, 'xtick.minor.size': 2,
-    'ytick.major.size': 4, 'ytick.minor.size': 2,
-    'xtick.major.width': 0.8, 'xtick.minor.width': 0.6,
-    'ytick.major.width': 0.8, 'ytick.minor.width': 0.6,
-    'xtick.major.pad': 3, 'xtick.minor.pad': 3,
-    'ytick.major.pad': 3, 'ytick.minor.pad': 3,
-    'xtick.minor.visible': True, 'ytick.minor.visible': True,
-    'savefig.dpi': 300, 'savefig.bbox': 'tight', 'savefig.pad_inches': 0.02,
-}
-
-
-def use_mnras_style(use_tex=True):
-    if use_tex and shutil.which('latex') is None:
-        print('latex not found on PATH -> falling back to mathtext')
-        use_tex = False
-    plt.rcParams.update(style1)
-    plt.rcParams.update(mnras)
-    plt.rcParams.update({'text.usetex': use_tex, 'mathtext.fontset': 'cm',
-                         'font.serif': ['Computer Modern Roman',
-                                        'DejaVu Serif']})
-    return use_tex
-
-
-_MAG_RE = re.compile(r'([-\d.]+)\s*<\s*([A-Za-z]+)\s*<\s*([-\d.]+)')
-
-
-def mag_label(label):
-    """'16<Z<17.5' -> '$16 < Z < 17.5$'; 'Z<21.1' -> '$Z < 21.1$'."""
-    s = str(label)
-    m = _MAG_RE.search(s)
-    if m:
-        lo, band, hi = m.groups()
-        return rf'${lo} < {band} < {hi}$'
-    if '$' in s or '<' not in s:
-        return s
-    return '$' + s.replace('<', ' < ') + '$'
-
-
-def _mag_lo(label):
-    m = _MAG_RE.search(str(label))
-    return float(m.group(1)) if m else np.inf
-
-
-def sort_labels(labels):
-    return sorted(set(labels), key=lambda l: (_mag_lo(l), str(l)))
-
-
-def slice_colours(labels, cmap='inferno', lo=0.1, hi=0.8):
-    labels = sort_labels(labels)
-    cm = plt.get_cmap(cmap)
-    xs = np.linspace(lo, hi, max(len(labels), 1))
-    return {l: cm(x) for l, x in zip(labels, xs)}
-
-
 def draw_band(ax, x, lo, hi, colour, alpha=0.3, **kw):
     ax.fill_between(x, lo, hi, color=colour, alpha=alpha, lw=0, **kw)
-
-
-def _no_grid(*axes):
-    for a in axes:
-        if a is not None:
-            a.grid(False)
 
 
 def _strip_ylim(*arrays, floor=0.15, cap=1.0):
