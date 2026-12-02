@@ -216,3 +216,19 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ---------------------------------------------------------------------------
+# Project-specific
+# ---------------------------------------------------------------------------
+# Data lives outside git: <repo>/data (or a symlink to it), or $WAVES_DATA
+/data/
+# Figures: PNGs are not tracked (PDFs for the paper are)
+*.png
+# Large / regenerable binary outputs
+*.pkl
+*.parquet
+*.fits
+*.hdf5
+*.h5
+# macOS
+.DS_Store

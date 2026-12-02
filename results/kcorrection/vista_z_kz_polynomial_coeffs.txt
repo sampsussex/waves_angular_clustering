@@ -1,0 +1,6 @@
+# Highest-order-first polynomial coeffs for K_VISTA_Z(z), evaluated as np.polyval(coeffs, z - 0.1)
+9.383269687592421526e-01
+-1.719040623067375151e+00
+1.187697749753767740e+00
+-2.553434795905551447e-01
+-1.787920377487886917e-02

@@ -24,6 +24,31 @@ from sklearn.cluster import KMeans
 from Corrfunc.mocks.DDtheta_mocks import DDtheta_mocks
 from Corrfunc.utils import convert_3d_counts_to_cf
 
+# --- repo paths: figures -> plots/xi_r/, small outputs -> results/xi_r/,
+# local data/caches -> $WAVES_DATA (default: <repo>/data, git-ignored)
+import os
+from pathlib import Path
+_HERE = Path(globals().get('__file__', Path.cwd() / '_')).resolve().parent
+REPO_DIR = next((p for p in (_HERE, *_HERE.parents) if (p / '.git').exists()), _HERE)
+PLOT_DIR = REPO_DIR / 'plots' / 'xi_r'
+RESULTS_DIR = REPO_DIR / 'results' / 'xi_r'
+DATA_DIR = Path(os.environ.get('WAVES_DATA', REPO_DIR / 'data'))
+
+
+def plot_path(name):
+    """Bare file names go to PLOT_DIR; names with a directory are kept."""
+    p = Path(name)
+    if p.parent != Path('.'):
+        return p
+    PLOT_DIR.mkdir(parents=True, exist_ok=True)
+    return PLOT_DIR / p
+
+
+def results_path(name):
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    return RESULTS_DIR / name
+# ---------------------------------------------------------------------------
+
 PARQUET = '/mnt/lustre/projects/astro/general/sp624/magneticum/galaxies.parquet'
 MAG_COL = 'm_z'
 
@@ -133,7 +158,7 @@ def load_data(path):
 if __name__ == '__main__':
     p = argparse.ArgumentParser()
     p.add_argument('--input', default=PARQUET)
-    p.add_argument('--outdir', default='./wtheta_output')
+    p.add_argument('--outdir', default=str(DATA_DIR / 'magneticum' / 'wtheta_output'))
     p.add_argument('--thmin', type=float, default=0.01, help='deg')
     p.add_argument('--thmax', type=float, default=5.0, help='deg')
     p.add_argument('--nbins', type=int, default=15)

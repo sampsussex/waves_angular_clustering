@@ -33,9 +33,34 @@ from astropy.io.fits import Header
 from astropy.wcs import WCS
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+# --- repo paths: figures -> plots/detector_16/, small outputs -> results/detector_16/,
+# local data/caches -> $WAVES_DATA (default: <repo>/data, git-ignored)
+import os
+from pathlib import Path
+_HERE = Path(globals().get('__file__', Path.cwd() / '_')).resolve().parent
+REPO_DIR = next((p for p in (_HERE, *_HERE.parents) if (p / '.git').exists()), _HERE)
+PLOT_DIR = REPO_DIR / 'plots' / 'detector_16'
+RESULTS_DIR = REPO_DIR / 'results' / 'detector_16'
+DATA_DIR = Path(os.environ.get('WAVES_DATA', REPO_DIR / 'data'))
+
+
+def plot_path(name):
+    """Bare file names go to PLOT_DIR; names with a directory are kept."""
+    p = Path(name)
+    if p.parent != Path('.'):
+        return p
+    PLOT_DIR.mkdir(parents=True, exist_ok=True)
+    return PLOT_DIR / p
+
+
+def results_path(name):
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    return RESULTS_DIR / name
+# ---------------------------------------------------------------------------
+
 TAP_URL = "https://archive.eso.org/tap_obs"
 HDR_URL = "https://archive.eso.org/hdr"
-CACHE_DIR = "eso_headers"          # headers are cached here so re-runs are free
+CACHE_DIR = str(DATA_DIR / "detector_16" / "eso_headers")  # header cache: re-runs are free
 N_WORKERS = 8                      # be polite to the archive
 CHIP = 16
 NX = NY = 2048                     # VIRCAM detector size in pixels
@@ -339,7 +364,7 @@ if __name__ == "__main__":
 
     masks = process(table)
 
-    with open("viking_det16_masks.json", "w") as f:
+    with open(results_path("viking_det16_masks.json"), "w") as f:
         json.dump(masks, f, indent=1)
     print("Wrote viking_det16_masks.json")
 
@@ -369,7 +394,7 @@ dec = cat['Decmax'].values.astype(np.float64)  # <- adjust column name if needed
 # ------------------------------------------------------------------
 # Load region masks and filter to dec > -10
 # ------------------------------------------------------------------
-with open("viking_det16_masks_all.json") as f:
+with open(DATA_DIR / "detector_16" / "viking_det16_masks_all.json") as f:
     masks = json.load(f)
 
 masks = [m for m in masks if m['dec_min'] > -10]
@@ -575,7 +600,7 @@ H, xedges, yedges = np.histogram2d(
 )
 
 np.savez(
-    "stacked_density_hist.npz",
+    results_path("stacked_density_hist.npz"),
     H=H, xedges=xedges, yedges=yedges, extent=np.array(extent)
 )
 print("Saved histogram data to stacked_density_hist.npz")
@@ -604,7 +629,7 @@ ax.set_aspect('equal')
 ax.set_title('Stacked 20<Z_VISTA<21 sources\nCentred on Detector 16 Imaged Regions, WWN')
 fig.colorbar(im, ax=ax, label='N sources (log scale)')
 #plt.tight_layout()
-plt.savefig("wwn_chip16_stacked_density.png", dpi=150)
+plt.savefig(plot_path("wwn_chip16_stacked_density.png"), dpi=150)
 plt.show()
 
 # ------------------------------------------------------------------
@@ -634,7 +659,7 @@ ax.set_title('Footprint: sources, individual chip-16 frames (red), pawprints (bl
 ax.invert_xaxis()
 ax.set_aspect('equal')
 plt.tight_layout()
-plt.savefig("wwn_chip16_footprint.png", dpi=150)
+plt.savefig(plot_path("wwn_chip16_footprint.png"), dpi=150)
 plt.show()
 
 # %%
@@ -684,7 +709,7 @@ dec = cat['Decmax'].values.astype(np.float64)      # <- adjust column name if ne
 # ------------------------------------------------------------------
 # Load region masks and filter to dec < -10
 # ------------------------------------------------------------------
-with open("viking_det16_masks_all.json") as f:
+with open(DATA_DIR / "detector_16" / "viking_det16_masks_all.json") as f:
     masks_raw = json.load(f)
 
 masks_raw = [m for m in masks_raw if m['dec_min'] < -10]
@@ -915,7 +940,7 @@ H, xedges, yedges = np.histogram2d(
 )
 
 np.savez(
-    "stacked_density_hist.npz",
+    results_path("stacked_density_hist.npz"),
     H=H, xedges=xedges, yedges=yedges, extent=np.array(extent)
 )
 print("Saved histogram data to stacked_density_hist.npz")
@@ -941,7 +966,7 @@ ax.set_ylabel(r'$\Delta$Dec / pawprint height')
 ax.set_aspect('equal')
 ax.set_title('Stacked 20<Z_VISTA<21 sources\nCentred on Detector 16 Imaged Regions, WWS')
 fig.colorbar(im, ax=ax, label='N sources (log scale)')
-plt.savefig("wws_chip16_stacked_density.png", dpi=150)
+plt.savefig(plot_path("wws_chip16_stacked_density.png"), dpi=150)
 plt.show()
 
 # ------------------------------------------------------------------
@@ -972,7 +997,7 @@ ax.set_title('Footprint: sources, individual chip-16 frames (red), pawprints (bl
 ax.invert_xaxis()
 ax.set_aspect('equal')
 plt.tight_layout()
-plt.savefig("wws_chip16_footprint.png", dpi=150)
+plt.savefig(plot_path("wws_chip16_footprint.png"), dpi=150)
 plt.show()
 
 

@@ -36,12 +36,38 @@ import os
 import argparse
 import numpy as np
 import pandas as pd
+from scipy.stats import gaussian_kde
 
 from astropy.cosmology import FlatLambdaCDM
 from sklearn.cluster import KMeans
 
 from Corrfunc.theory import DD
 from Corrfunc.utils import convert_3d_counts_to_cf
+
+# --- repo paths: figures -> plots/xi_r/, small outputs -> results/xi_r/,
+# local data/caches -> $WAVES_DATA (default: <repo>/data, git-ignored)
+import os
+from pathlib import Path
+_HERE = Path(globals().get('__file__', Path.cwd() / '_')).resolve().parent
+REPO_DIR = next((p for p in (_HERE, *_HERE.parents) if (p / '.git').exists()), _HERE)
+PLOT_DIR = REPO_DIR / 'plots' / 'xi_r'
+RESULTS_DIR = REPO_DIR / 'results' / 'xi_r'
+DATA_DIR = Path(os.environ.get('WAVES_DATA', REPO_DIR / 'data'))
+
+
+def plot_path(name):
+    """Bare file names go to PLOT_DIR; names with a directory are kept."""
+    p = Path(name)
+    if p.parent != Path('.'):
+        return p
+    PLOT_DIR.mkdir(parents=True, exist_ok=True)
+    return PLOT_DIR / p
+
+
+def results_path(name):
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    return RESULTS_DIR / name
+# ---------------------------------------------------------------------------
 
 
 # --------------------------------------------------------------------------
@@ -207,6 +233,26 @@ def to_cartesian(ra_deg, dec_deg, z, cosmo):
     return x, y, zc
 
 
+
+def compute_z_eff(z_gal, cosmo, bw_factor=None, ngrid=2000):
+    """Effective redshift of the xi(r) measurement (no FKP weights).
+
+    Each galaxy contributes pairs in proportion to the local number density
+    of partners, n(z) = dN/dz / (dV/dz), so
+        z_eff = int z N(z)^2/(dV/dz) dz / int N(z)^2/(dV/dz) dz.
+    N(z) is a Gaussian KDE of the galaxy redshifts (avoids the Poisson bias
+    of squaring a histogram). bw_factor=None uses Scott's rule; otherwise it
+    is the bandwidth as a multiple of std(z).
+    """
+    z_gal = np.asarray(z_gal, dtype=np.float64)
+    z = np.linspace(z_gal.min(), z_gal.max(), ngrid)
+    kde = gaussian_kde(z_gal, bw_method=bw_factor)   # None -> Scott
+    Nz = kde(z)
+    dVdz = cosmo.differential_comoving_volume(z).value   # (Mpc/h)^3 / sr
+    wgt = Nz**2 / dVdz
+    return float(np.trapz(z * wgt, z) / np.trapz(wgt, z))
+
+
 # --------------------------------------------------------------------------
 # Jackknife regions (KMeans on the unit sphere -- robust to RA wrap)
 # --------------------------------------------------------------------------
@@ -346,6 +392,18 @@ def run_pipeline(df, region, out_dir, r_edges, tag=None,
     print(f"[{tag}] generated {len(randoms)} randoms ({factor}x data)")
 
     cosmo = get_cosmology()
+
+    z_eff = compute_z_eff(data['redshift_cosmological'].values, cosmo)
+    # stability check: halve / double the KDE bandwidth
+    s = gaussian_kde(data['redshift_cosmological'].values).factor
+    z_lo = compute_z_eff(data['redshift_cosmological'].values, cosmo, 0.5 * s)
+    z_hi = compute_z_eff(data['redshift_cosmological'].values, cosmo, 2.0 * s)
+    print(f"[{tag}] effective redshift z_eff = {z_eff:.4f} "
+          f"(bandwidth x0.5: {z_lo:.4f}, x2: {z_hi:.4f}; "
+          f"median z = {np.median(data['redshift_cosmological']):.4f}, "
+          f"mean z = {data['redshift_cosmological'].mean():.4f})")
+
+    
     dx, dy, dz = to_cartesian(data['ra'].values, data['dec'].values,
                                data['redshift_cosmological'].values, cosmo)
     rx, ry, rz = to_cartesian(randoms['ra'].values, randoms['dec'].values,
@@ -391,7 +449,7 @@ def run_pipeline(df, region, out_dir, r_edges, tag=None,
              mag_max=np.nan if mag_max is None else mag_max)
 
     out_csv = os.path.join(out_dir, f'xi_r_{tag}.csv')
-    pd.DataFrame({'r_Mpc_h': r_centers, 'xi': xi_full, 'xi_err_jk': err}).to_csv(out_csv, index=False)
+    pd.DataFrame({'r_Mpc_h': r_centers, 'xi': xi_full, 'xi_err_jk': err, 'z_eff': z_eff}).to_csv(out_csv, index=False)
 
     print(f"[{tag}] saved: {out_npz}")
     print(f"[{tag}] saved: {out_csv}")
@@ -477,7 +535,7 @@ if __name__ == '__main__':
     p = argparse.ArgumentParser(description="Measure xi(r) for a WAVES wide/deep mock.")
     p.add_argument('--input', required=True, help='Path to mock parquet file')
     p.add_argument('--region', choices=['wide', 'deep'], required=True)
-    p.add_argument('--outdir', default='./xi_output')
+    p.add_argument('--outdir', default=str(DATA_DIR / 'sharks' / 'xi_output'))
     p.add_argument('--rmin', type=float, default=0.1, help='Mpc/h')
     p.add_argument('--rmax', type=float, default=50.0, help='Mpc/h')
     p.add_argument('--nbins', type=int, default=15)
