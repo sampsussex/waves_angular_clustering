@@ -21,7 +21,7 @@ import matplotlib.pyplot as plt
 # ---------------------------------------------------------------------------
 style1 = {
     'lines.linewidth': 3, 'lines.antialiased': True,
-    'text.usetex': True, 'font.size': 16.0, 'font.family': 'serif',
+    'text.usetex': False, 'font.size': 16.0, 'font.family': 'serif',
     'axes.linewidth': 1, 'axes.titlesize': 'x-large', 'axes.labelsize': 'large',
     'axes.spines.top': True, 'axes.spines.right': True,
     'xtick.major.size': 6, 'xtick.minor.size': 4,
@@ -78,6 +78,9 @@ def use_mnras_style(use_tex=False):
                                         'DejaVu Serif']})
     return use_tex
 
+def use_style1():
+    """Apply style1 only (no MNRAS overrides)."""
+    plt.rcParams.update(style1)
 
 # ---------------------------------------------------------------------------
 # Labels and colours for magnitude slices
