@@ -1,28 +1,26 @@
 """
 Angular correlation function w(theta) for the Magneticum lightcone mock.
 
- - Magnitude bins on `mdust_z`:
+ - Magnitude bins on `m_z`:
         16 < m < 17.5,  17.5 < m < 18.5,  18.5 < m < 19.5,
         19.5 < m < 20.5, 20.5 < m < 21.25, 21.25 < m < 22
  - Randoms: uniform on the sky inside the RA/Dec rectangle given by the
    min/max of the catalogue (uniform in sin(dec) to correct for area).
- - Landy-Szalay estimator (Corrfunc DDtheta_mocks) + delete-one jackknife
-   errors (KMeans regions on the sphere).
+ - Landy-Szalay estimator (TreeCorr NNCorrelation) + delete-one jackknife
+   errors using TreeCorr patches (KMeans regions on the sphere, built from
+   the data; randoms are assigned to the same patch centres).
 
-Dependencies:  pip install Corrfunc scikit-learn pandas pyarrow numpy
+Dependencies:  pip install treecorr pandas pyarrow numpy
 
 Usage:
-    python measure_w_theta_magneticum.py --outdir ./wtheta_output
+    python w_theta_magneticum.py   # -> $WAVES_DATA/magneticum/wtheta_output
 """
 
 import os
 import argparse
 import numpy as np
 import pandas as pd
-from sklearn.cluster import KMeans
-
-from Corrfunc.mocks.DDtheta_mocks import DDtheta_mocks
-from Corrfunc.utils import convert_3d_counts_to_cf
+import treecorr
 
 # --- shared project setup (analysis/common): repo paths
 import sys
@@ -66,66 +64,73 @@ def sample_randoms_uniform(n, box, rng):
     return ra, dec
 
 
-def _unit_vec(ra, dec):
-    ra_r = np.radians(np.asarray(ra, dtype=np.float64))
-    dec_r = np.radians(np.asarray(dec, dtype=np.float64))
-    return np.column_stack([np.cos(dec_r) * np.cos(ra_r),
-                            np.cos(dec_r) * np.sin(ra_r),
-                            np.sin(dec_r)])
+def make_nn(theta_min, theta_max, nbins, bin_slop, nthreads):
+    """Log-spaced angular bins in degrees, jackknife variance from patches."""
+    kw = dict(min_sep=theta_min, max_sep=theta_max, nbins=nbins,
+              sep_units='deg', bin_type='Log', bin_slop=bin_slop,
+              var_method='jackknife', num_threads=nthreads)
+    try:
+        # 'match' weighting of cross-patch pairs is the more accurate
+        # jackknife (Mohammad & Percival 2022); TreeCorr >= 5.1 only.
+        return treecorr.NNCorrelation(cross_patch_weight='match', **kw)
+    except (TypeError, ValueError):
+        return treecorr.NNCorrelation(**kw)
 
 
-def compute_w(d_ra, d_dec, r_ra, r_dec, theta_edges, nthreads):
-    ND, NR = len(d_ra), len(r_ra)
-    dd = DDtheta_mocks(1, nthreads, theta_edges, d_ra, d_dec)
-    dr = DDtheta_mocks(0, nthreads, theta_edges, d_ra, d_dec,
-                       RA2=r_ra, DEC2=r_dec)
-    rr = DDtheta_mocks(1, nthreads, theta_edges, r_ra, r_dec)
-    return np.asarray(convert_3d_counts_to_cf(ND, ND, NR, NR, dd, dr, dr, rr,
-                                              estimator='LS'))
-
-
-def run_bin(df, box, mag_min, mag_max, out_dir, theta_edges,
-            factor, nthreads, n_jk, seed):
+def run_bin(df, box, mag_min, mag_max, out_dir, theta_min, theta_max, nbins,
+            bin_slop, factor, nthreads, n_jk, seed):
     tag = f'{MAG_COL}_{mag_min:.2f}-{mag_max:.2f}'
     m = (df[MAG_COL].values >= mag_min) & (df[MAG_COL].values < mag_max)
     data = df.loc[m]
-    d_ra = np.ascontiguousarray(data['ra_deg'].values, dtype=np.float64)
-    d_dec = np.ascontiguousarray(data['dec_deg'].values, dtype=np.float64)
+    d_ra = np.array(data['ra_deg'].values, dtype=np.float64) % 360.0
+    d_dec = np.array(data['dec_deg'].values, dtype=np.float64)
+
     print(f"[{tag}] {len(d_ra)} galaxies")
-    if len(d_ra) == 0:
+    if len(d_ra) < n_jk:
+        print(f"[{tag}] too few galaxies for {n_jk} jackknife patches, skipping")
         return
 
     rng = np.random.default_rng(seed)
     r_ra, r_dec = sample_randoms_uniform(int(factor * len(d_ra)), box, rng)
     print(f"[{tag}] {len(r_ra)} randoms")
 
-    w_full = compute_w(d_ra, d_dec, r_ra, r_dec, theta_edges, nthreads)
+    # Jackknife patches: KMeans on the data, randoms use the same centres
+    d_cat = treecorr.Catalog(ra=d_ra, dec=d_dec, ra_units='deg', dec_units='deg',
+                             npatch=n_jk, rng=np.random.RandomState(seed))
+    r_cat = treecorr.Catalog(ra=r_ra, dec=r_dec, ra_units='deg', dec_units='deg',
+                             patch_centers=d_cat.patch_centers)
 
-    km = KMeans(n_clusters=n_jk, random_state=seed, n_init=10)
-    km.fit(_unit_vec(d_ra, d_dec))
-    d_lab = km.labels_
-    r_lab = km.predict(_unit_vec(r_ra, r_dec))
+    dd = make_nn(theta_min, theta_max, nbins, bin_slop, nthreads)
+    dr = make_nn(theta_min, theta_max, nbins, bin_slop, nthreads)
+    rr = make_nn(theta_min, theta_max, nbins, bin_slop, nthreads)
+    dd.process(d_cat)
+    dr.process(d_cat, r_cat)
+    rr.process(r_cat)
 
-    nb = len(theta_edges) - 1
-    w_jk = np.zeros((n_jk, nb))
-    for i in range(n_jk):
-        kd, kr = d_lab != i, r_lab != i
-        w_jk[i] = compute_w(d_ra[kd], d_dec[kd], r_ra[kr], r_dec[kr],
-                            theta_edges, nthreads)
-        print(f"[{tag}] jackknife {i+1}/{n_jk} done")
-
-    diff = w_jk - w_jk.mean(axis=0)
-    cov = (n_jk - 1) / n_jk * (diff.T @ diff)
+    # Landy-Szalay: (DD - 2DR + RR) / RR, with TreeCorr's pair normalisations
+    w_full, _ = dd.calculateXi(rr=rr, dr=dr)
+    cov = dd.cov                      # delete-one jackknife over the patches
     err = np.sqrt(np.diag(cov))
-    # geometric bin centres (log-spaced bins)
+
+    # Per-patch delete-one realisations (same as the old w_jackknife array)
+    try:
+        w_jk, _ = dd.build_cov_design_matrix('jackknife')
+    except AttributeError:            # TreeCorr < 4.3
+        w_jk = np.full((n_jk, nbins), np.nan)
+
+    theta_edges = dd.left_edges.tolist() + [dd.right_edges[-1]]
+    theta_edges = np.asarray(theta_edges)
+    # geometric bin centres (log-spaced bins); meanr = pair-weighted mean theta
     th = np.sqrt(theta_edges[:-1] * theta_edges[1:])
 
     np.savez(os.path.join(out_dir, f'w_theta_{tag}.npz'),
-             theta_edges=theta_edges, theta_centers=th, w=w_full,
-             w_jackknife=w_jk, cov=cov, err=err,
+             theta_edges=theta_edges, theta_centers=th, theta_mean=dd.meanr,
+             w=w_full, w_jackknife=w_jk, cov=cov, err=err,
+             dd_npairs=dd.npairs, dr_npairs=dr.npairs, rr_npairs=rr.npairs,
              n_data=len(d_ra), n_random=len(r_ra),
              mag_min=mag_min, mag_max=mag_max)
-    pd.DataFrame({'theta_deg': th, 'w': w_full, 'w_err_jk': err}).to_csv(
+    pd.DataFrame({'theta_deg': th, 'theta_mean_deg': dd.meanr,
+                  'w': w_full, 'w_err_jk': err}).to_csv(
         os.path.join(out_dir, f'w_theta_{tag}.csv'), index=False)
     print(f"[{tag}] saved")
 
@@ -146,6 +151,9 @@ if __name__ == '__main__':
     p.add_argument('--thmin', type=float, default=0.01, help='deg')
     p.add_argument('--thmax', type=float, default=5.0, help='deg')
     p.add_argument('--nbins', type=int, default=15)
+    p.add_argument('--bin-slop', type=float, default=0.0,
+                   help='TreeCorr bin_slop; 0 = exact binning (slowest), '
+                        'raise (e.g. 0.1-1) for speed')
     p.add_argument('--factor', type=int, default=10, help='randoms / data')
     p.add_argument('--nthreads', type=int, default=4)
     p.add_argument('--njk', type=int, default=10)
@@ -153,7 +161,6 @@ if __name__ == '__main__':
     a = p.parse_args()
 
     os.makedirs(a.outdir, exist_ok=True)
-    theta_edges = np.logspace(np.log10(a.thmin), np.log10(a.thmax), a.nbins + 1)
 
     df = load_data(a.input)
     box = get_rectangle(df['ra_deg'].values, df['dec_deg'].values)
@@ -162,5 +169,5 @@ if __name__ == '__main__':
           f"Dec {box['dec_min']:.3f} -> {box['dec_max']:.3f}")
 
     for mag_min, mag_max in MAG_BINS:
-        run_bin(df, box, mag_min, mag_max, a.outdir, theta_edges,
-                a.factor, a.nthreads, a.njk, a.seed)
+        run_bin(df, box, mag_min, mag_max, a.outdir, a.thmin, a.thmax,
+                a.nbins, a.bin_slop, a.factor, a.nthreads, a.njk, a.seed)

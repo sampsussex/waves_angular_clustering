@@ -1654,11 +1654,14 @@ def run(clustering_results, plot_dir, tag='WWC', region='WWC',
     acp.write_tables(maddox=f'maddox_{tag}', eta=f'eta_{tag}')
     acp.save_products('maddox_results.pkl')
     return acp
-from common.paths import topic_paths  # noqa: E402
+from common.paths import DATA_DIR, topic_paths  # noqa: E402
 PLOT_DIR, RESULTS_DIR, plot_path, results_path = topic_paths('angular_clustering')
 
-
-results_dir = '/mnt/astro-xcs/shared/sp624_backup/angular_clustering_waves/202620307_magslices_total_mask++_final_yesmask_det16/'
+# w(theta) run to analyse: $WAVES_AC_RUN, else $WAVES_DATA/waves_ac/<RUN_NAME>
+# (on the cluster: /mnt/astro-xcs/shared/sp624_backup/angular_clustering_waves/)
+RUN_NAME = '202620307_magslices_total_mask++_final_yesmask_det16'
+results_dir = os.environ.get('WAVES_AC_RUN',
+                             str(DATA_DIR / 'waves_ac' / RUN_NAME))
 plot_dir = str(PLOT_DIR)
 PLOT_DIR.mkdir(parents=True, exist_ok=True)
 
