@@ -46,6 +46,19 @@ python analysis/angular_clustering/limber_scaling_tests.py   # WAVES xi(r) infer
 python analysis/xi_r/compare_magneticum.py       # WAVES vs Magneticum -> plots/xi_r/magneticum/
 ```
 
+`limber_scaling_tests.py` options:
+- `--method repo` (default): Limber projection, double power-law ξ(r), and
+  two-slope scaling at the fitted slopes.
+- `--method maddox96`: follows the Maddox et al. (1996) scripts. It uses the
+  exact (non-Limber) projection, a single power-law ξ(r), and scaling slopes
+  fixed at γ = 1.7 and 4. Its output goes to
+  `plots/angular_clustering/maddox96/`.
+- `--evolution eps` (default) keeps the shape of ξ(r) fixed in proper
+  coordinates. `--evolution eta` keeps it fixed in comoving coordinates.
+
+Both methods share the luminosity-function n(z) and the corrected scaling
+sign.
+
 ## Plot style
 
 All figures use one style, defined in `analysis/common/style.py`: the

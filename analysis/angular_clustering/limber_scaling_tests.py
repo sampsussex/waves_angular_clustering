@@ -110,7 +110,8 @@ def draw_xi_fit(d, colour='C0', sigma=1, width=PAGE_W, height=2.6,
     r = np.asarray(d['r'])
     draw_band(ax_xi, r, d['xi_q'], colour, sigma, alpha=0.3)
     ax_xi.plot(r, d['xi'], color=colour)
-    ax_xi.axvline(d['r_break'], color='grey', ls=':', lw=0.8)
+    if d.get('fit', {}).get('xi_model') != 'power_law':
+        ax_xi.axvline(d['r_break'], color='grey', ls=':', lw=0.8)
     if shade_unconstrained:
         r_lo, r_hi = d['r_range']
         ax_xi.axvspan(r.min(), r_lo, color='0.92', lw=0, zorder=0)
@@ -312,13 +313,19 @@ def maddox_table(mprod, caption=MADDOX_CAPTION, label='tab:maddox'):
 
 def fit_table(mprod, eprod=None, caption=FIT_CAPTION, label='tab:xi_eta'):
     f = mprod['fit']
-    rows = [
-        rf"Reference slice & {mag_label(f['ref_bin'])} \\",
-        rf"$\gamma_1$ & {pm(f['gamma1'], f['gamma1_err'])} \\",
-        rf"$\gamma_2$ & {pm(f['gamma2'], f['gamma2_err'])} \\",
-        rf"$\xi(r_{{\rm b}})$ & {pm(f['xi_b'], f['xi_b_err'])} \\",
-        rf"$r_{{\rm b}}$ [$h^{{-1}}$ Mpc] & "
-        rf"{pm(f['r_break'], f['r_break_err_nz'], 2)} \\",
+    rows = [rf"Reference slice & {mag_label(f['ref_bin'])} \\"]
+    if f.get('xi_model') == 'power_law':
+        rows += [
+            rf"$\gamma$ & {pm(f['gamma1'], f['gamma1_err'])} \\",
+            rf"$r_0$ [$h^{{-1}}$ Mpc] & {pm(f['r0'], f['r0_err'], 2)} \\"]
+    else:
+        rows += [
+            rf"$\gamma_1$ & {pm(f['gamma1'], f['gamma1_err'])} \\",
+            rf"$\gamma_2$ & {pm(f['gamma2'], f['gamma2_err'])} \\",
+            rf"$\xi(r_{{\rm b}})$ & {pm(f['xi_b'], f['xi_b_err'])} \\",
+            rf"$r_{{\rm b}}$ [$h^{{-1}}$ Mpc] & "
+            rf"{pm(f['r_break'], f['r_break_err_nz'], 2)} \\"]
+    rows += [
         rf"$\chi^2/{{\rm dof}}$ ($\xi$ fit) & {f['chi2']:.1f}/{f['dof']} \\",
     ]
     if eprod is not None:
@@ -879,6 +886,64 @@ class LimberKernel:
                 / _trapz(self.weight, self.z))
 
 
+class ExactKernel(LimberKernel):
+    """Exact (non-Limber) projection, as in the Maddox+96 eqn 31 / w_lum_Nz
+    scripts:
+
+        w(theta) = int int p(z1) p(z2) xi(r12, zbar) dz1 dz2
+        r12^2    = x1^2 + x2^2 - 2 x1 x2 cos(theta),  zbar = (z1 + z2)/2
+
+    with p normalised. The evolution is applied at zbar:
+    xi(r, z) = [A(z)/s(z)] xi_ref(r / s(z)) for an evolution with projected
+    amplitude A and stretch s (see make_epsilon_evolution).
+
+    Integrated over xbar = (x1+x2)/2 (linear grid) and |Delta| = |x2 - x1|
+    (log grid, the integrand is symmetric in Delta). powerlaw_amplitude,
+    characteristic_depth, x_quantile and frac_outside are inherited from
+    LimberKernel: the Bandi/Maddox scaling shifts are Limber (w_a) in both
+    scripts."""
+
+    def __init__(self, z, x, dzdx, p, amp=1.0, stretch=1.0, evolution=None,
+                 n_xbar=300, n_delta=200, delta_min=1e-3):
+        super().__init__(z, x, dzdx, p, amp, stretch)
+        q = np.asarray(p, float) * dzdx                     # p(z) dz/dx
+        on = np.flatnonzero(q > 1e-8 * q.max())
+        xlo, xhi = x[max(on[0] - 1, 0)], x[min(on[-1] + 1, len(x) - 1)]
+        xb = np.linspace(xlo, xhi, n_xbar)
+        dl = np.geomspace(delta_min, xhi - xlo, n_delta)
+        x1 = xb[:, None] - 0.5 * dl[None, :]
+        x2 = xb[:, None] + 0.5 * dl[None, :]
+        qi = lambda xx: np.interp(xx, x, q, left=0.0, right=0.0)
+        zi = lambda xx: np.interp(xx, x, z)
+        zbar = 0.5 * (zi(x1) + zi(x2))
+        if evolution is None:
+            a_xi, st = np.ones_like(zbar), np.ones_like(zbar)
+        else:
+            sfun = getattr(evolution, 'stretch', None)
+            st = (np.ones_like(zbar) if sfun is None
+                  else np.asarray(sfun(zbar), float))
+            a_xi = np.asarray(evolution(zbar), float) / st
+        # factor 2: Delta < 0 mirrors Delta > 0
+        self._ex = dict(xb=xb, dl=dl, x1=x1, x2=x2, st=st,
+                        wq=2.0 * qi(x1) * qi(x2) * a_xi)
+
+    def w_theta(self, theta_deg, params, r_break):
+        e = self._ex
+        out = []
+        for t in np.radians(np.atleast_1d(theta_deg)):
+            r12 = np.sqrt(np.maximum(e['x1'] ** 2 + e['x2'] ** 2 - 2.0 * e['x1']
+                                     * e['x2'] * math.cos(t), 1e-300))
+            f = e['wq'] * xi_double_power_law(r12 / e['st'], *params, r_break)
+            # [0, delta_min] piece: integrand ~ constant there
+            inner = _trapz(f, e['dl'], axis=1) + f[:, 0] * e['dl'][0]
+            out.append(_trapz(inner, e['xb']))
+        return np.array(out)
+
+
+PROJECTIONS = ('limber', 'exact')
+XI_MODELS = ('double', 'power_law')
+
+
 def _selection_sort_key(result):
     sel = result.get('selection', {})
     return tuple(sorted((str(k), str(v)) for k, v in sel.items()))
@@ -894,7 +959,7 @@ class AngularClusteringPlots:
                  plot_dir=None, mag_bin_key='survey_depth', cosmo=None,
                  evolution=None, zmin=1e-3, zmax=3.0, n_z=600, rng_seed=42,
                  band_alpha=0.3, cmap='inferno', mnras_style=True,
-                 use_tex=True):
+                 use_tex=True, projection='limber', xi_model='double'):
         """clustering_results: list of dicts with 'selection' and 'columns'
         (meanlogr [ln deg], xi = w(theta), varxi). Any 'cov' is ignored.
 
@@ -906,7 +971,18 @@ class AngularClusteringPlots:
         evolution        : make_epsilon_evolution / make_eta_evolution
                            output, or None for no evolution.
         mnras_style      : apply the MNRAS rcParams (use_tex -> LaTeX text).
+        projection       : 'limber' (default) or 'exact' (non-Limber double
+                           integral over z1, z2, as in the Maddox+96 /
+                           w_lum_Nz scripts; slower).
+        xi_model         : 'double' (default: continuous double power law)
+                           or 'power_law' (single power law (r0/r)^gamma,
+                           as in the Maddox+96 scripts).
         """
+        if projection not in PROJECTIONS:
+            raise ValueError(f"projection must be one of {PROJECTIONS}")
+        if xi_model not in XI_MODELS:
+            raise ValueError(f"xi_model must be one of {XI_MODELS}")
+        self.projection, self.xi_model = projection, xi_model
         self.clustering_results = list(clustering_results)
         self.plot_dir = plot_dir
         if plot_dir:
@@ -1027,8 +1103,14 @@ class AngularClusteringPlots:
         if key not in self._kernels:
             nz = self._nz(mag_bin)
             p = nz['p'] if k is None else nz['draws'][k]
-            self._kernels[key] = LimberKernel(self.z, self._x, self._dzdx, p,
-                                              self._amp, self._stretch)
+            if self.projection == 'exact':
+                self._kernels[key] = ExactKernel(
+                    self.z, self._x, self._dzdx, p, self._amp,
+                    self._stretch, evolution=self.evolution)
+            else:
+                self._kernels[key] = LimberKernel(
+                    self.z, self._x, self._dzdx, p, self._amp,
+                    self._stretch)
         return self._kernels[key]
 
     def _bins_for_panel(self, panel_index):
@@ -1086,6 +1168,7 @@ class AngularClusteringPlots:
                     n_lf_draws=self.n_lf_draws,
                     lf_draws=self._lf_draws,
                     evolution=self._evo_label,
+                    projection=self.projection, xi_model=self.xi_model,
                     z_grid=(float(self.z[0]), float(self.z[-1]), len(self.z)),
                     errors='diagonal varxi + LF/xi-fit model covariance',
                     cmap=self.cmap, band_alpha=self.band_alpha)
@@ -1132,12 +1215,21 @@ class AngularClusteringPlots:
         return fig, ax
 
     # -------------------------- xi(r) fit -----------------------------
-    @staticmethod
-    def _fit_core(K, th, y, sy, fit_space, rb, p0=None):
+    @property
+    def _n_xi_par(self):
+        return 2 if self.xi_model == 'power_law' else 3
+
+    def _fit_core(self, K, th, y, sy, fit_space, rb, p0=None):
+        """Least-squares xi fit. Parameters are always returned as
+        (ln xi(r_b), gamma_1, gamma_2); for xi_model='power_law' only
+        (ln xi(r_b), gamma) are fitted and gamma_2 = gamma_1 (so r_b is just
+        the pivot and the covariance has gamma_2 fully tied to gamma_1)."""
+        pl = self.xi_model == 'power_law'
+        full = (lambda q: np.array([q[0], q[1], q[1]])) if pl else np.asarray
         if fit_space == 'log':
-            model = lambda p: np.log(K.w_theta(th, p, rb))
+            model = lambda q: np.log(K.w_theta(th, full(q), rb))
         else:
-            model = lambda p: K.w_theta(th, p, rb)
+            model = lambda q: K.w_theta(th, full(q), rb)
         if p0 is None:
             g0 = 1.8
             unit = K.w_theta(th, (0.0, g0, g0), rb)
@@ -1145,12 +1237,16 @@ class AngularClusteringPlots:
             pos = wlin > 0
             p0 = np.array([np.median(np.log(wlin[pos]) - np.log(unit[pos])),
                            g0, g0])
-        p0 = np.clip(p0, np.array(_G_BOUNDS[0]) + 1e-6,
-                     np.array(_G_BOUNDS[1]) - 1e-6)
-        sol = least_squares(lambda p: (model(p) - y) / sy, p0,
-                            bounds=_G_BOUNDS)
-        pcov = np.linalg.pinv(sol.jac.T @ sol.jac)
-        return sol.x, pcov, float(np.sum(sol.fun ** 2))
+        n = 2 if pl else 3
+        lo, hi = np.array(_G_BOUNDS[0][:n]), np.array(_G_BOUNDS[1][:n])
+        q0 = np.clip(np.asarray(p0, float)[:n], lo + 1e-6, hi - 1e-6)
+        sol = least_squares(lambda q: (model(q) - y) / sy, q0,
+                            bounds=(lo, hi))
+        cov = np.linalg.pinv(sol.jac.T @ sol.jac)
+        if pl:
+            J = np.array([[1.0, 0.0], [0.0, 1.0], [0.0, 1.0]])
+            cov = J @ cov @ J.T
+        return full(sol.x), cov, float(np.sum(sol.fun ** 2))
 
     def fit_xi_from_reference(self, panel_index=0, ref_bin='18.5<Z<19.5',
                               theta_break_deg=1.1, gamma_scale=1.7,
@@ -1181,7 +1277,7 @@ class AngularClusteringPlots:
         if len(th) < 4:
             raise ValueError("Need >= 4 reference points to fit 3 parameters.")
         y, sy = (np.log(w), sig / w) if fit_space == 'log' else (w, sig)
-        dof = len(th) - 3
+        dof = len(th) - self._n_xi_par
 
         # central n(z)
         K = self._kernel(ref_bin)
@@ -1222,7 +1318,18 @@ class AngularClusteringPlots:
                'gamma2': g2, 'gamma2_err': errs[2],
                'err_stat': e_stat, 'err_nz': e_nz,
                'chi2': chi2, 'dof': dof, 'n_points': len(th),
-               'fit_space': fit_space, 'n_lf_draws': len(draw_fits)}
+               'fit_space': fit_space, 'n_lf_draws': len(draw_fits),
+               'xi_model': self.xi_model, 'projection': self.projection}
+        if self.xi_model == 'power_law':
+            # r0 = r_b xi_b^(1/gamma); stat error from the fit covariance,
+            # n(z) error from the spread over LF draws (r_b moves per draw)
+            J = np.array([1 / g1, -ln_xib / g1 ** 2, 0.0])
+            r0 = rb * math.exp(ln_xib / g1)
+            var = float(J @ pcov_stat @ J) * r0 ** 2
+            if draw_fits:
+                var += float(np.var([d[3] * math.exp(d[1][0] / d[1][1])
+                                     for d in draw_fits]))
+            fit.update(r0=r0, r0_err=math.sqrt(var))
 
         r_lo = math.radians(th.min()) * K.x_quantile(0.16)
         r_hi = math.radians(th.max()) * K.x_quantile(0.84)
@@ -1247,7 +1354,10 @@ class AngularClusteringPlots:
                   f"  gamma_1   = {fmt(1)}\n"
                   f"  gamma_2   = {fmt(2)}\n"
                   f"  ln xi(r_b) = {fmt(0)}\n"
-                  f"  chi2/dof = {chi2:.1f}/{dof}\n"
+                  + (f"  r0 = {fit['r0']:.2f} +- {fit['r0_err']:.2f} Mpc/h "
+                     f"(single power law)\n" if 'r0' in fit else '')
+                  + f"  chi2/dof = {chi2:.1f}/{dof}  [{self.projection} "
+                  f"projection, {self.xi_model} xi]\n"
                   f"  r range probed (central 68% of weight): "
                   f"{r_lo:.2f}-{r_hi:.1f} Mpc/h")
         return fit
@@ -1293,6 +1403,8 @@ class AngularClusteringPlots:
                 'gamma2', 'gamma2_err', 'err_stat', 'err_nz', 'chi2', 'dof',
                 'n_points', 'fit_space', 'n_lf_draws')
         out = {k: f[k] for k in keys}
+        out.update({k: f[k] for k in ('r0', 'r0_err', 'xi_model',
+                                      'projection') if k in f})
         out.update(ref_bin=self._xi['ref_bin'], D_ref=self._xi['D_ref'],
                    theta_break_deg=self._xi['theta_break_deg'],
                    gamma_scale=self._xi['gamma_scale'],
@@ -1356,11 +1468,13 @@ class AngularClusteringPlots:
                                  n_mc=None, n_theta=60, verbose=True,
                                  fit_kwargs=None, name=None, filename=None,
                                  min_dgamma=0.05, printed_sign=False,
-                                 **plot_kw):
+                                 scaling_gammas=None, **plot_kw):
         """Scale every slice to `ref_bin` with the Bandi et al. (2026)
         two-slope shifts and compare.
 
         gamma_scale only sets the depth used for the fixed-angle break r_b.
+        scaling_gammas: (gamma_1, gamma_2) for the two-slope shifts; None
+        uses the fitted xi slopes (Maddox+96 scripts: (1.7, 4)).
         Residual strips: Delta log10 w' relative to the reference
         measurement. Errors: diagonal varxi of both slices (propagated
         through the interpolation onto the reference theta grid) plus the
@@ -1382,6 +1496,9 @@ class AngularClusteringPlots:
         fit = self._xi['fit']
         rb, best = fit['r_break'], fit['params']
         g1c, g2c = float(best[1]), float(best[2])
+        fixed_g = scaling_gammas is not None
+        if fixed_g:
+            g1c, g2c = map(float, scaling_gammas)
         r_lo, r_hi = self._xi['r_range']
         draws = self._joint_draws(n_mc or max(self.n_lf_draws, 200))
         Kref = self._kernel(ref_bin)
@@ -1406,8 +1523,10 @@ class AngularClusteringPlots:
             Ks = [self._kernel(mb, k) for k, _, _ in draws]
             dth, dw = self._bandi_shifts(K, Kref, g1c, g2c, min_dgamma,
                                          printed_sign)
-            sh_k = np.array([self._bandi_shifts(Kk, Kr, p[1], p[2],
-                                                min_dgamma, printed_sign)
+            sh_k = np.array([self._bandi_shifts(
+                                 Kk, Kr, g1c if fixed_g else p[1],
+                                 g2c if fixed_g else p[2],
+                                 min_dgamma, printed_sign)
                              for Kk, Kr, (_, p, _) in
                              zip(Ks, Kref_k, draws)]).reshape(-1, 2)
             St, Sw = 10 ** dth, 10 ** dw
@@ -1730,13 +1849,38 @@ PLOT_DIR, RESULTS_DIR, plot_path, results_path = topic_paths('angular_clustering
 RUN_NAME = '202620307_magslices_total_mask++_final_yesmask_det16'
 
 
+# Analysis methods (both use the LF n(z) and the corrected dlogw sign):
+#   repo     : Limber projection, double-power-law xi, two-slope scaling at
+#              the fitted slopes.
+#   maddox96 : as the Maddox+96 scripts (limber_scale / w_lum_Nz_fit): exact
+#              (non-Limber) projection, single power-law xi, scaling shifts
+#              from Limber amplitudes at gamma = 1.7 and 4.
+METHODS = {
+    'repo': dict(projection='limber', xi_model='double', scaling_gammas=None),
+    'maddox96': dict(projection='exact', xi_model='power_law',
+                     scaling_gammas=(1.7, 4.0)),
+}
+
+
 if __name__ == '__main__':
+    import argparse
+    ap = argparse.ArgumentParser(description='Maddox-style Limber scaling '
+                                 'test of the WAVES w(theta).')
+    ap.add_argument('--method', choices=sorted(METHODS), default='repo',
+                    help='repo (default) or maddox96; maddox96 outputs go '
+                         'to plots/angular_clustering/maddox96/')
+    ap.add_argument('--evolution', choices=sorted(EVOLUTION_MODELS),
+                    default='eps', help='evolution model to fit')
+    args = ap.parse_args()
+    method = METHODS[args.method]
+
     # w(theta) run to analyse: $WAVES_AC_RUN, else $WAVES_DATA/waves_ac/<RUN_NAME>
     # (on the cluster: /mnt/astro-xcs/shared/sp624_backup/angular_clustering_waves/)
     results_dir = os.environ.get('WAVES_AC_RUN',
                                  str(DATA_DIR / 'waves_ac' / RUN_NAME))
-    plot_dir = str(PLOT_DIR)
-    PLOT_DIR.mkdir(parents=True, exist_ok=True)
+    out_dir = PLOT_DIR if args.method == 'repo' else PLOT_DIR / args.method
+    out_dir.mkdir(parents=True, exist_ok=True)
+    plot_dir = str(out_dir)
 
     all_results = []
     for fname in os.listdir(results_dir):
@@ -1757,6 +1901,8 @@ if __name__ == '__main__':
         band_alpha=0.3,
         plot_dir=plot_dir,        # NEW: every figure/table/pickle goes here
         use_tex=True,             # falls back to mathtext if latex is missing
+        projection=method['projection'],
+        xi_model=method['xi_model'],
     )
 
     # --- Combine north + south --------------------------------------------------
@@ -1781,10 +1927,10 @@ if __name__ == '__main__':
     # model='eta' instead keeps the shape of xi fixed in comoving coordinates
     evo_fit = plots.fit_evolution(
         0, ref_bin='18.5<Z<19.5', fit_kwargs=fit_kwargs,
-        model='eps', value_range=(-3, 5), n_grid=33,
-        theta_min=None, theta_max=None,
-        slices=None,
-        name='eps_WWC')                       # -> plot_dir/eps_WWC.pdf
+        model=args.evolution,
+        value_range=(-3, 5) if args.evolution == 'eps' else (-2, 6),
+        n_grid=33, theta_min=None, theta_max=None, slices=None,
+        name=f'{args.evolution}_WWC')         # -> plot_dir/eps_WWC.pdf
 
     # use the best-fit evolution for the scaling plots
     plots.set_evolution(EVOLUTION_MODELS[evo_fit['model']](
@@ -1795,9 +1941,10 @@ if __name__ == '__main__':
             panel, ref_bin='18.5<Z<19.5', fit_kwargs=fit_kwargs,
             name=f'maddox_{tag}',             # -> plot_dir/maddox_WWC.pdf
             xlim=(3e-3, 10), resid_ylim=(-0.3, 0.3),
-            nz_band_centre='model', show_model=True)   # printed_sign=True to compare
+            nz_band_centre='model', show_model=True,   # printed_sign=True to compare
+            scaling_gammas=method['scaling_gammas'])
         plots.plot_xi_fit(name=f'xi_fit_{tag}')        # -> plot_dir/xi_fit_WWC.pdf
 
     # --- tables and saved results ------------------------------------------------
-    plots.write_tables(maddox='maddox_WWC', eta='eps_WWC')   # -> maddox_tables.tex
+    plots.write_tables(maddox='maddox_WWC', eta=f'{args.evolution}_WWC')   # -> maddox_tables.tex
     plots.save_products('maddox_results.pkl')                # -> plot_dir/maddox_results.pkl
