@@ -236,26 +236,28 @@ def draw_maddox(d, colours, sigma=1, include=None, xlim=(3e-3, 10),
 
 
 def draw_eta(d, colours, width=PAGE_W, height=2.6, dchi2_max=25.0):
-    """Left: total chi^2(eta) with the Delta chi^2 = 1 interval.
-    Right: per-slice chi^2(eta). The eta value goes in the caption."""
+    """Left: total chi^2 of the evolution parameter (eps or eta) with the
+    Delta chi^2 = 1 interval. Right: per-slice chi^2."""
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(width, height))
-    eg, cg = np.asarray(d['eta_grid']), np.asarray(d['chi2_grid'])
-    eta, cmin = d['eta'], d['chi2_min']
-    lo = eg[0] if d['eta_err_lo'] is None else eta - d['eta_err_lo']
-    hi = eg[-1] if d['eta_err_hi'] is None else eta + d['eta_err_hi']
+    model, eta, err_lo, err_hi, eg = evolution_summary(d)
+    sym = rf'${EVOLUTION_SYMBOL[model]}$'
+    eg, cg = np.asarray(eg), np.asarray(d['chi2_grid'])
+    cmin = d['chi2_min']
+    lo = eg[0] if err_lo is None else eta - err_lo
+    hi = eg[-1] if err_hi is None else eta + err_hi
     a1.axvspan(lo, hi, color='0.88', lw=0, zorder=0)
     a1.plot(eg, cg, 'k-')
     a1.axhline(cmin + 1, color='grey', ls=':', lw=0.8)
     a1.axvline(eta, color='k', ls='--', lw=0.8)
     if cg.max() > cmin + dchi2_max:
         a1.set_ylim(cmin - 0.05 * dchi2_max, cmin + dchi2_max)
-    a1.set(xlabel=r'$\eta$', ylabel=r'$\chi^2$', xlim=(eg[0], eg[-1]))
+    a1.set(xlabel=sym, ylabel=r'$\chi^2$', xlim=(eg[0], eg[-1]))
 
     for mb in d['slices']:
         a2.plot(eg, d['chi2_grid_parts'][mb], color=colours.get(mb, 'k'),
                 label=mb)
     a2.axvline(eta, color='k', ls='--', lw=0.8)
-    a2.set(xlabel=r'$\eta$', ylabel=r'$\chi^2_i$', xlim=(eg[0], eg[-1]))
+    a2.set(xlabel=sym, ylabel=r'$\chi^2_i$', xlim=(eg[0], eg[-1]))
     relabel_legend(a2, loc='upper right', ncol=2)
     _no_grid(a1, a2)
     fig.tight_layout()
@@ -281,7 +283,7 @@ MADDOX_CAPTION = (r'Scaling test results for each magnitude slice. '
                   r'prediction, including $n(z)$ errors; $N$ is the number '
                   r'of $\theta$ bins overlapping the reference.')
 FIT_CAPTION = (r'Inferred $\xi(r)$ parameters and clustering evolution '
-               r'index $\eta$.')
+               r'parameter.')
 
 
 def maddox_table(mprod, caption=MADDOX_CAPTION, label='tab:maddox'):
@@ -320,11 +322,12 @@ def fit_table(mprod, eprod=None, caption=FIT_CAPTION, label='tab:xi_eta'):
         rf"$\chi^2/{{\rm dof}}$ ($\xi$ fit) & {f['chi2']:.1f}/{f['dof']} \\",
     ]
     if eprod is not None:
-        e = eprod
+        model, v, lo, hi, _ = evolution_summary(eprod)
+        sym = EVOLUTION_SYMBOL[model]
         rows += [
-            rf"$\eta$ & {asym(e['eta'], e['eta_err_lo'], e['eta_err_hi'])} \\",
-            rf"$\chi^2/{{\rm dof}}$ ($\eta$ fit) & "
-            rf"{e['chi2_min']:.1f}/{e['dof']} \\"]
+            rf"${sym}$ & {asym(v, lo, hi)} \\",
+            rf"$\chi^2/{{\rm dof}}$ (${sym}$ fit) & "
+            rf"{eprod['chi2_min']:.1f}/{eprod['dof']} \\"]
     return '\n'.join([
         r'\begin{table}', r'\centering',
         rf'\caption{{{caption}}}', rf'\label{{{label}}}',
@@ -347,9 +350,9 @@ def print_summary(res, mkey, ekey=None):
     """Numbers you might want in a caption."""
     if ekey and ekey in res:
         e = res[ekey]
+        model, v, lo, hi, _ = evolution_summary(e)
         fe = lambda v: 'n/a' if v is None else f"{v:.3f}"
-        print(f"eta = {e['eta']:.3f} -{fe(e['eta_err_lo'])} "
-              f"+{fe(e['eta_err_hi'])}, chi2/dof = "
+        print(f"{model} = {v:.3f} -{fe(lo)} +{fe(hi)}, chi2/dof = "
               f"{e['chi2_min']:.1f}/{e['dof']}")
     for s in res[mkey]['slices']:
         st = s['strip']
@@ -365,13 +368,16 @@ def print_summary(res, mkey, ekey=None):
 def make_all(res, plot_dir, tag='WWC', use_tex=True, cmap='inferno',
              maddox_kw=None, show=False):
     """Re-draw n(z), xi fit, Maddox test and eta chi^2 and write the tables.
-    Products are looked up as nz, xi_fit_<tag>, maddox_<tag>, eta_<tag>."""
+    Products are looked up as nz, xi_fit_<tag>, maddox_<tag> and
+    eps_<tag> (or eta_<tag>)."""
     use_mnras_style(use_tex)
     os.makedirs(plot_dir, exist_ok=True)
     labels = []
     if 'nz' in res:
         labels += [s['label'] for s in res['nz']['slices']]
-    mkey, xkey, ekey = f'maddox_{tag}', f'xi_fit_{tag}', f'eta_{tag}'
+    mkey, xkey = f'maddox_{tag}', f'xi_fit_{tag}'
+    ekey = next((k for k in (f'eps_{tag}', f'eta_{tag}') if k in res),
+                f'eps_{tag}')
     if mkey in res:
         labels += [s['label'] for s in res[mkey]['slices']]
     colours = slice_colours(labels, cmap=cmap)
@@ -426,7 +432,7 @@ import json
 xi(r) is inferred from a reference slice (Maddox et al. 1996); every slice's
 n(z) is forward-modelled from a luminosity function, and the LF parameter
 errors are propagated into every fit, band and chi^2. A chi^2 minimisation
-for the clustering-evolution index eta is included.
+for the clustering-evolution parameter (eps by default) is included.
 
 1. n(z) per apparent-magnitude slice
 -----------------------------------
@@ -447,25 +453,38 @@ all slices together largely cancel. The xi parameter covariance is
 
 3. xi(r) model: continuous double power law, hinge fixed in angle at the
 reference depth (r_b = radians(theta_break) * D_ref).
-    w(theta) = int dz p(z)^2 (dz/dx) F(z) wp(x theta)
+    w(theta) = int dz p(z)^2 (dz/dx) wp(x theta, z)
     wp(rp)   = 2 int_0^inf xi(sqrt(rp^2 + u^2)) du   (analytic)
+r_b and the xi parameters refer to comoving separations at z_ref.
 
-4. Clustering evolution, eta
-----------------------------
-    xi(r_comoving, z) = xi(r_comoving, z_ref) [(1+z)/(1+z_ref)]^(-eta)
-eta = 3 + eps - gamma: eta = 0 is clustering fixed in comoving coordinates,
-eta = 3 - gamma (eps = 0) fixed in proper coordinates, eta ~ 2 linear theory.
-fit_eta() refits xi(r) to the reference at every eta and minimises chi^2 of
-the other slices against their Limber predictions.
+4. Clustering evolution (default: eps, Maddox et al. 1996 eqn 35a)
+-----------------------------------------------------------------
+With s(z) = (1+z)/(1+z_ref):
+  eps (default): the shape of xi is fixed in PROPER coordinates and its
+    amplitude falls as (1+z)^-(3+eps) (Groth & Peebles 1977):
+        xi(r_c, z)  = s^-(3+eps) xi(r_c / s, z_ref)
+        wp(rp, z)   = s^-(2+eps) wp(rp / s, z_ref)
+    so each power-law piece r^-gamma evolves as s^(gamma - 3 - eps) and the
+    break moves outwards in comoving r with (1+z). eps = 0 is stable
+    clustering, eps = gamma - 3 is fixed in comoving coordinates.
+  eta: the shape is fixed in COMOVING coordinates,
+        xi(r_c, z) = s^-eta xi(r_c, z_ref),
+    the same factor for every slope (eta = 3 + eps - gamma only for a single
+    power law).
+fit_evolution() refits xi(r) to the reference at every value and minimises
+chi^2 of the other slices against their Limber predictions.
 
 5. Scaling (Bandi et al. 2026, two slopes)
 ------------------------------------------
     L_k       = log10[ B_i(gamma_k) / B_ref(gamma_k) ],  k = 1, 2
+    B(gamma)  = int dz p^2 (dz/dx) A(z) s(z)^(gamma-1) x^(1-gamma)
     dlogtheta = (L_1 - L_2) / (gamma_2 - gamma_1)
     dlogw     = (1 - gamma_1) dlogtheta - L_1     (printed_sign=False)
     theta' = 10^dlogtheta theta,   w' = 10^dlogw w
-B is the Limber amplitude, so F(z) enters both slopes. If |gamma_2 - gamma_1|
-< min_dgamma the code falls back to single-slope scaling at the mean slope.
+A(z) s^(gamma-1) is the evolution factor of a slope-gamma piece (s^(gamma-3-
+eps) for eps, s^-eta for eta), so each slope gets its own factor under eps.
+If |gamma_2 - gamma_1| < min_dgamma the code falls back to single-slope
+scaling at the mean slope.
 
 Errors
 ------
@@ -477,7 +496,7 @@ directly, with no eigenmode cuts and no Hartlap factor.
 
 Outputs
 -------
-Every plot_* method (and fit_eta) stores what it draws in self.products[name]
+Every plot_* method (and fit_evolution) stores what it draws in self.products[name]
 and draws it with maddox_figures (MNRAS layout). With plot_dir set, figures
 are saved there as <name>.pdf; write_tables() writes the LaTeX tables and
 save_products() pickles everything for re-drawing with
@@ -628,19 +647,42 @@ class _DefaultFlatLCDM:
             u.Mpc ** 3 / u.deg ** 2).value
 
 
-def make_epsilon_evolution(eps, gamma, z_ref=0.0):
-    """MES eps-model in comoving coordinates (eps = gamma-3 -> F = 1)."""
-    p = gamma - 3.0 - eps
-    F = lambda z: ((1.0 + np.asarray(z, float)) / (1.0 + z_ref)) ** p
-    F.label = f"eps = {eps:g} (gamma = {gamma:g}, z_ref = {z_ref:g})"
+def _s_of_z(z, z_ref):
+    return (1.0 + np.asarray(z, float)) / (1.0 + z_ref)
+
+
+# An evolution F is a callable giving the projected amplitude A(z), with
+# optional attributes: stretch(z) (default 1), model, value, z_ref, label.
+#     wp(rp, z) = A(z) wp_ref(rp / stretch(z))
+def make_epsilon_evolution(eps, z_ref=0.0):
+    """eps model (Maddox+1996 eqn 35a): xi shape fixed in proper coordinates,
+    xi(r_c, z) = s^-(3+eps) xi_ref(r_c/s) -> wp = s^-(2+eps) wp_ref(rp/s)."""
+    F = lambda z: _s_of_z(z, z_ref) ** (-(2.0 + eps))
+    F.stretch = lambda z: _s_of_z(z, z_ref)
+    F.model, F.value, F.z_ref = 'eps', float(eps), float(z_ref)
+    F.label = f"eps = {eps:.3g} (proper coords, z_ref = {z_ref:.3g})"
     return F
 
 
 def make_eta_evolution(eta, z_ref=0.0):
-    """F(z) = [(1+z)/(1+z_ref)]^(-eta); eta = 3 + eps - gamma."""
-    F = lambda z: ((1.0 + np.asarray(z, float)) / (1.0 + z_ref)) ** (-eta)
-    F.label = f"eta = {eta:.3g} (z_ref = {z_ref:.3g})"
+    """eta model: xi shape fixed in comoving coordinates,
+    xi(r_c, z) = s^-eta xi_ref(r_c)."""
+    F = lambda z: _s_of_z(z, z_ref) ** (-eta)
+    F.model, F.value, F.z_ref = 'eta', float(eta), float(z_ref)
+    F.label = f"eta = {eta:.3g} (comoving coords, z_ref = {z_ref:.3g})"
     return F
+
+
+EVOLUTION_MODELS = {'eps': make_epsilon_evolution, 'eta': make_eta_evolution}
+EVOLUTION_SYMBOL = {'eps': r'\epsilon', 'eta': r'\eta'}
+
+
+def evolution_summary(e):
+    """(model, value, err_lo, err_hi, grid) of an evolution-fit product;
+    also reads the older kind='eta' products."""
+    if e.get('kind') == 'eta' and 'model' not in e:
+        return 'eta', e['eta'], e['eta_err_lo'], e['eta_err_hi'], e['eta_grid']
+    return (e['model'], e['value'], e['err_lo'], e['err_hi'], e['grid'])
 
 
 # ---------------------------------------------------------------------------
@@ -799,19 +841,27 @@ def wp_double_power_law(rp, ln_xib, g1, g2, r_break):
 
 
 class LimberKernel:
-    """weight(z) = p(z)^2 (dz/dx) F(z); w(theta) = int dz weight wp(x theta)."""
+    """weight(z) = p(z)^2 (dz/dx) A(z);
+    w(theta) = int dz weight wp_ref(x theta / s(z)).
 
-    def __init__(self, z, x, dzdx_F, p):
+    A(z) and s(z) come from the evolution (see make_epsilon_evolution);
+    xr = x / s is the distance in reference-epoch comoving units, which is
+    what separations are compared with r_b and the xi parameters in."""
+
+    def __init__(self, z, x, dzdx, p, amp=1.0, stretch=1.0):
         self.z, self.x = z, x
-        self.weight = np.asarray(p, float) ** 2 * dzdx_F
+        self.weight = np.asarray(p, float) ** 2 * dzdx * amp
+        self.s = np.broadcast_to(np.asarray(stretch, float), np.shape(z))
+        self.xr = x / self.s
 
     def w_theta(self, theta_deg, params, r_break):
-        rp = np.radians(np.atleast_1d(theta_deg))[:, None] * self.x[None, :]
+        rp = np.radians(np.atleast_1d(theta_deg))[:, None] * self.xr[None, :]
         wp = wp_double_power_law(rp, *params, r_break)
         return _trapz(self.weight[None, :] * wp, self.z, axis=1)
 
     def powerlaw_amplitude(self, gamma):
-        return _trapz(self.weight * self.x ** (1 - gamma), self.z)
+        """B(gamma) = int weight xr^(1-gamma) dz (Maddox+96 eqn 35a)."""
+        return _trapz(self.weight * self.xr ** (1 - gamma), self.z)
 
     def characteristic_depth(self, gamma):
         m = self.powerlaw_amplitude(gamma) / _trapz(self.weight, self.z)
@@ -820,10 +870,10 @@ class LimberKernel:
     def x_quantile(self, q):
         c = np.concatenate([[0.0], np.cumsum(
             0.5 * (self.weight[1:] + self.weight[:-1]) * np.diff(self.z))])
-        return float(np.interp(q * c[-1], c, self.x))
+        return float(np.interp(q * c[-1], c, self.xr))
 
     def frac_outside(self, theta_deg, r_lo, r_hi):
-        rp = np.radians(np.atleast_1d(theta_deg))[:, None] * self.x[None, :]
+        rp = np.radians(np.atleast_1d(theta_deg))[:, None] * self.xr[None, :]
         out = (rp < r_lo) | (rp > r_hi)
         return (_trapz(self.weight[None, :] * out, self.z, axis=1)
                 / _trapz(self.weight, self.z))
@@ -853,8 +903,8 @@ class AngularClusteringPlots:
         n_lf_draws       : number of LF parameter draws.
         kcorr            : K-correction, scalar or callable K(z) (default 0).
         plot_dir         : directory for figures/tables (None: don't save).
-        evolution        : F(z) callable (make_eta_evolution /
-                           make_epsilon_evolution) or None for F = 1.
+        evolution        : make_epsilon_evolution / make_eta_evolution
+                           output, or None for no evolution.
         mnras_style      : apply the MNRAS rcParams (use_tex -> LaTeX text).
         """
         self.clustering_results = list(clustering_results)
@@ -903,10 +953,12 @@ class AngularClusteringPlots:
     def set_evolution(self, evolution):
         """Set F(z) (None -> 1). Clears kernels and the stored xi fit."""
         self.evolution = evolution
-        self._evo_label = ('F = 1 (eta = 0)' if evolution is None else
+        self._evo_label = ('no evolution' if evolution is None else
                            getattr(evolution, 'label', 'custom F(z)'))
-        F = 1.0 if evolution is None else np.asarray(evolution(self.z), float)
-        self._dzdx_F = self._dzdx * F
+        self._amp = (1.0 if evolution is None
+                     else np.asarray(evolution(self.z), float))
+        st = getattr(evolution, 'stretch', None)
+        self._stretch = 1.0 if st is None else np.asarray(st(self.z), float)
         self._kernels = {}
         self._xi = None
 
@@ -975,7 +1027,8 @@ class AngularClusteringPlots:
         if key not in self._kernels:
             nz = self._nz(mag_bin)
             p = nz['p'] if k is None else nz['draws'][k]
-            self._kernels[key] = LimberKernel(self.z, self._x, self._dzdx_F, p)
+            self._kernels[key] = LimberKernel(self.z, self._x, self._dzdx, p,
+                                              self._amp, self._stretch)
         return self._kernels[key]
 
     def _bins_for_panel(self, panel_index):
@@ -1488,31 +1541,47 @@ class AngularClusteringPlots:
         return fig, axes, out
 
     # -----------------------------------------------------------------
-    def fit_eta(self, panel_index=0, ref_bin='18.5<Z<19.5',
-                theta_break_deg=1.1, gamma_scale=1.7, z_ref=None,
-                eta_range=(-2.0, 6.0), n_grid=33, slices=None,
-                theta_min=None, theta_max=None, fit_kwargs=None,
-                n_draws_cov=100, n_iter=2, eta_fid=0.0, apply_best=False,
-                name=None, filename=None, verbose=True, **plot_kw):
-        """Chi^2 minimisation for the clustering-evolution index eta, with
-        F(z) = [(1+z)/(1+z_ref)]^(-eta)  (eta = 3 + eps - gamma).
+    def fit_eta(self, *args, eta_range=(-2.0, 6.0), eta_fid=0.0, **kw):
+        """fit_evolution(model='eta') (shape fixed in comoving coords)."""
+        return self.fit_evolution(*args, model='eta', value_range=eta_range,
+                                  value_fid=eta_fid, **kw)
 
-        For each eta the reference xi(r) is refitted (fit_kwargs as in
+    def fit_evolution(self, panel_index=0, ref_bin='18.5<Z<19.5',
+                      theta_break_deg=1.1, gamma_scale=1.7, z_ref=None,
+                      model='eps', value_range=(-3.0, 5.0), n_grid=33,
+                      slices=None, theta_min=None, theta_max=None,
+                      fit_kwargs=None, n_draws_cov=100, n_iter=2,
+                      value_fid=0.0, apply_best=False, name=None,
+                      filename=None, verbose=True, **plot_kw):
+        """Chi^2 minimisation for the clustering-evolution parameter.
+
+        model='eps' (default): xi shape fixed in proper coordinates,
+            xi(r_c, z) = s^-(3+eps) xi_ref(r_c/s), s = (1+z)/(1+z_ref)
+            (Maddox+1996 eqn 35a: each slope gamma evolves as
+            s^(gamma-3-eps)).
+        model='eta': shape fixed in comoving coordinates,
+            xi(r_c, z) = s^-eta xi_ref(r_c).
+
+        For each value the reference xi(r) is refitted (fit_kwargs as in
         fit_xi_from_reference), and every other slice's w(theta) is compared
         with its Limber prediction using diag(varxi) + C_model, where C_model
         (LF n(z) + xi-fit errors from n_draws_cov joint draws) is computed at
-        a fiducial eta and held fixed during the scan. After each scan the
+        a fiducial value and held fixed during the scan. After each scan the
         fiducial moves to the best fit (n_iter scans in total).
 
         slices      : which slices enter chi^2 (default all but the ref).
         theta_min/max: theta range for those slices [deg].
-        z_ref       : pivot of F (default: median z of the reference n(z)).
+        z_ref       : pivot (default: median z of the reference n(z)).
         apply_best  : leave the best-fit evolution set on the object
                       (otherwise the previous evolution is restored).
 
-        Returns a dict: eta, eta_err (lo, hi from Delta chi^2 = 1),
-        chi2_min, dof, the scan and per-slice chi^2 at the minimum.
+        Returns a dict: model, value, err_lo, err_hi (Delta chi^2 = 1),
+        chi2_min, dof, the scan (grid, chi2_grid) and per-slice chi^2.
         """
+        if model not in EVOLUTION_MODELS:
+            raise ValueError(f"model must be one of {list(EVOLUTION_MODELS)}")
+        make_evo = EVOLUTION_MODELS[model]
+        eta_range, eta_fid = value_range, value_fid
         fit_kwargs = dict(fit_kwargs or {})
         fit_kwargs['verbose'] = False
         fit_kwargs.pop('n_draws', None)
@@ -1537,14 +1606,14 @@ class AngularClusteringPlots:
             sdat[mb] = dict(th=th[keep], w=w[keep], var=var[keep])
         test = list(sdat)
         if not test:
-            raise ValueError("No slices besides the reference to fit eta.")
+            raise ValueError("No slices besides the reference to fit.")
         n_points = {mb: len(d['w']) for mb, d in sdat.items()}
 
         old_evo = self.evolution
         args = (panel_index, ref_bin, theta_break_deg, gamma_scale)
 
         def set_eta(eta):
-            self.set_evolution(make_eta_evolution(eta, z_ref))
+            self.set_evolution(make_evo(eta, z_ref))
 
         def total_cov(eta):
             """diag(varxi) + model covariance at this eta, per slice."""
@@ -1596,8 +1665,9 @@ class AngularClusteringPlots:
                                     err_hi=err_hi))
                 if verbose:
                     fe = lambda e: 'beyond range' if e is None else f"{e:.3f}"
-                    print(f"eta fit, iteration {it + 1} (model cov at "
-                          f"eta_fid = {eta_fid:.3f}): eta = {eta_best:.3f} "
+                    print(f"{model} fit, iteration {it + 1} (model cov at "
+                          f"{model}_fid = {eta_fid:.3f}): {model} = "
+                          f"{eta_best:.3f} "
                           f"-{fe(err_lo)} +{fe(err_hi)}, chi2/dof = "
                           f"{chi2_min:.1f}/{dof}")
                 eta_fid = eta_best
@@ -1607,10 +1677,11 @@ class AngularClusteringPlots:
         if apply_best:
             set_eta(eta_best)
 
-        result = dict(kind='eta', panel=panel_index, ref_bin=ref_bin,
-                      lf_name=self.lf.name, eta=eta_best, eta_err_lo=err_lo,
-                      eta_err_hi=err_hi, chi2_min=chi2_min, dof=dof,
-                      z_ref=z_ref, eta_grid=etas, chi2_grid=grid,
+        result = dict(kind='evolution', model=model, panel=panel_index,
+                      ref_bin=ref_bin, lf_name=self.lf.name,
+                      value=eta_best, err_lo=err_lo, err_hi=err_hi,
+                      chi2_min=chi2_min, dof=dof,
+                      z_ref=z_ref, grid=etas, chi2_grid=grid,
                       chi2_grid_parts={mb: np.array([p[mb] for p in parts])
                                        for mb in test},
                       chi2_parts_at_min=best_parts, n_points=n_points,
@@ -1622,19 +1693,18 @@ class AngularClusteringPlots:
                                     fit_kwargs={k: v for k, v in
                                                 fit_kwargs.items()
                                                 if k != 'verbose'}),
-                      evolution=f"eta fit (F = [(1+z)/(1+{z_ref:.3f})]^-eta)")
+                      evolution=make_evo(eta_best, z_ref).label)
         if verbose:
             for mb in test:
                 print(f"   {mb:>13}: chi2 = {best_parts[mb]:.1f} "
                       f"({n_points[mb]} points)")
-            print(f"  eta = 3 + eps - gamma; e.g. gamma = 1.8 -> eps = "
-                  f"{eta_best - 1.2:.3f}. F(z) pivot z_ref = {z_ref:.3f}.")
+            print(f"  pivot z_ref = {z_ref:.3f}")
 
-        name = name or f"eta_p{panel_index}"
+        name = name or f"{model}_p{panel_index}"
         result = self._store(name, result)
         fig, _ = draw_eta(result, self.colours, **plot_kw)
         self._finish(fig, name, filename)
-        self.eta_result = result
+        self.evolution_result = result
         return result
 
 
@@ -1643,15 +1713,15 @@ class AngularClusteringPlots:
 # ---------------------------------------------------------------------------
 def run(clustering_results, plot_dir, tag='WWC', region='WWC',
         ref_bin='18.5<Z<19.5', **kw):
-    """Fit, scale, fit eta, and write every figure, table and the pickle."""
+    """Fit, scale, fit eps, and write every figure, table and the pickle."""
     acp = AngularClusteringPlots(clustering_results, plot_dir=plot_dir, **kw)
     acp.assign_results_to_panel(0, {'region': region})
     acp.plot_nz(name='nz')
     acp.fit_xi_from_reference(ref_bin=ref_bin)
     acp.plot_xi_fit(name=f'xi_fit_{tag}')
     acp.plot_maddox_scaling_test(ref_bin=ref_bin, name=f'maddox_{tag}')
-    acp.fit_eta(ref_bin=ref_bin, name=f'eta_{tag}')
-    acp.write_tables(maddox=f'maddox_{tag}', eta=f'eta_{tag}')
+    acp.fit_evolution(ref_bin=ref_bin, name=f'eps_{tag}')
+    acp.write_tables(maddox=f'maddox_{tag}', eta=f'eps_{tag}')
     acp.save_products('maddox_results.pkl')
     return acp
 from common.paths import DATA_DIR, topic_paths  # noqa: E402
@@ -1707,16 +1777,18 @@ if __name__ == '__main__':
 
     plots.plot_nz(0, name='nz')               # -> plot_dir/nz.pdf
 
-    # --- chi^2 minimisation for eta ----------------------------------------------
-    eta_fit = plots.fit_eta(
+    # --- chi^2 minimisation for the evolution (Maddox+96 eps model) --------------
+    # model='eta' instead keeps the shape of xi fixed in comoving coordinates
+    evo_fit = plots.fit_evolution(
         0, ref_bin='18.5<Z<19.5', fit_kwargs=fit_kwargs,
-        eta_range=(-2, 6), n_grid=33,
+        model='eps', value_range=(-3, 5), n_grid=33,
         theta_min=None, theta_max=None,
         slices=None,
-        name='eta_WWC')                       # -> plot_dir/eta_WWC.pdf
+        name='eps_WWC')                       # -> plot_dir/eps_WWC.pdf
 
-    # use the best-fit eta for the scaling plots
-    plots.set_evolution(make_eta_evolution(eta_fit['eta'], eta_fit['z_ref']))
+    # use the best-fit evolution for the scaling plots
+    plots.set_evolution(EVOLUTION_MODELS[evo_fit['model']](
+        evo_fit['value'], evo_fit['z_ref']))
 
     for panel, tag in [(0, 'WWC')]:
         plots.plot_maddox_scaling_test(
@@ -1727,5 +1799,5 @@ if __name__ == '__main__':
         plots.plot_xi_fit(name=f'xi_fit_{tag}')        # -> plot_dir/xi_fit_WWC.pdf
 
     # --- tables and saved results ------------------------------------------------
-    plots.write_tables(maddox='maddox_WWC', eta='eta_WWC')   # -> maddox_tables.tex
+    plots.write_tables(maddox='maddox_WWC', eta='eps_WWC')   # -> maddox_tables.tex
     plots.save_products('maddox_results.pkl')                # -> plot_dir/maddox_results.pkl

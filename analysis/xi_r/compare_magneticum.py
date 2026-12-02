@@ -17,11 +17,14 @@ Two comparisons, both treating WAVES as the data and Magneticum as the model.
    Measured real-space Magneticum xi(r) against the xi(r) that
    limber_scaling_tests.py infers from the WAVES reference slice (by default
    18.5 < Z < 19.5). The WAVES xi(r) is fitted at z_ref and is carried to each
-   Magneticum sample's z_eff with the best-fit clustering evolution:
-       xi_WAVES(r, z) = xi_WAVES(r, z_ref) [(1+z)/(1+z_ref)]^(-eta)
+   Magneticum sample's z_eff with the best-fit clustering evolution, s =
+   (1+z)/(1+z_ref):
+       eps (default): xi(r, z) = s^-(3+eps) xi(r/s, z_ref)  (proper coords)
+       eta          : xi(r, z) = s^-eta     xi(r,   z_ref)  (comoving coords)
    The band is the WAVES fit uncertainty (LF n(z) draws + fit errors), with
-   the eta error added in quadrature. Grey shading marks r outside the range
-   that the WAVES reference slice constrains (central 68% of Limber weight).
+   the evolution-parameter error added in quadrature. Grey shading marks r
+   outside the range that the WAVES reference slice constrains (central 68%
+   of Limber weight, carried to z_eff).
 
 Inputs
     WAVES w(theta) JSONs     $WAVES_AC_RUN or $WAVES_DATA/waves_ac/<RUN_NAME>
@@ -61,7 +64,8 @@ from common.paths import DATA_DIR, PLOTS_ROOT, topic_paths  # noqa: E402
 from common.style import (COL_W, PAGE_W, use_mnras_style,  # noqa: E402
                           mag_label, slice_colours, no_grid)
 from limber_scaling_tests import (RUN_NAME,  # noqa: E402
-                                  combine_region_results, result_w_var)
+                                  combine_region_results, result_w_var,
+                                  evolution_summary)
 
 WAVES_RUN = os.environ.get('WAVES_AC_RUN', str(DATA_DIR / 'waves_ac' / RUN_NAME))
 WAVES_PKL = str(PLOTS_ROOT / 'angular_clustering' / 'maddox_results.pkl')
@@ -141,23 +145,27 @@ def load_mag_xi(xi_dir):
 
 
 def load_waves_xi(pkl):
-    """WAVES xi(r) inference + eta from the limber_scaling_tests pickle."""
+    """WAVES xi(r) inference + evolution fit from the limber pickle."""
     with open(pkl, 'rb') as fh:
         res = pickle.load(fh)
     xk = next(k for k, v in res.items()
               if isinstance(v, dict) and v.get('kind') == 'xi_fit')
     ek = next((k for k, v in res.items()
-               if isinstance(v, dict) and v.get('kind') == 'eta'), None)
+               if isinstance(v, dict)
+               and v.get('kind') in ('evolution', 'eta')), None)
     xf = res[xk]
     out = dict(ref=xf['ref_bin'], region=xf['region'], r=xf['r'],
                xi=xf['xi'], q16=xf['xi_q']['q16'], q84=xf['xi_q']['q84'],
                r_range=tuple(xf['r_range']), r_break=float(xf['r_break']),
-               fit=xf['fit'], eta=0.0, eta_err=0.0, z_ref=0.0,
+               fit=xf['fit'], model='eta', value=0.0, value_err=0.0,
+               z_ref=0.0,
                evolution=xf.get('evolution', ''))
     if ek is not None:
         e = res[ek]
-        out.update(eta=e['eta'], z_ref=e['z_ref'],
-                   eta_err=0.5 * (e['eta_err_lo'] + e['eta_err_hi']))
+        model, v, lo, hi, _ = evolution_summary(e)
+        errs = [x for x in (lo, hi) if x is not None]
+        out.update(model=model, value=v, z_ref=e['z_ref'],
+                   value_err=float(np.mean(errs)) if errs else np.nan)
     return out
 
 
@@ -201,15 +209,26 @@ def compare_w(waves, mag, thmin=None, thmax=None):
     return rows
 
 
+def r_range_at(wx, z):
+    """Comoving r range the WAVES reference constrains, carried to z (it
+    moves with (1+z) under eps, where the shape is fixed in proper coords)."""
+    sz = (1 + z) / (1 + wx['z_ref']) if wx['model'] == 'eps' else 1.0
+    return wx['r_range'][0] * sz, wx['r_range'][1] * sz
+
+
 def waves_xi_at(wx, r, z):
     """WAVES xi(r) carried to redshift z: (central, lo, hi) on grid r."""
-    F = ((1 + z) / (1 + wx['z_ref'])) ** (-wx['eta'])
-    lr = np.log(wx['r'])
-    c = np.exp(np.interp(np.log(r), lr, np.log(wx['xi']))) * F
-    lo = np.exp(np.interp(np.log(r), lr, np.log(wx['q16']))) * F
-    hi = np.exp(np.interp(np.log(r), lr, np.log(wx['q84']))) * F
-    # eta error, in quadrature in log space
-    s_eta = abs(math.log10((1 + z) / (1 + wx['z_ref']))) * wx['eta_err']
+    sz = (1 + z) / (1 + wx['z_ref'])
+    if wx['model'] == 'eps':
+        F, rr = sz ** -(3 + wx['value']), np.asarray(r, float) / sz
+    else:
+        F, rr = sz ** -wx['value'], np.asarray(r, float)
+    lr, lrr = np.log(wx['r']), np.log(rr)
+    c = np.exp(np.interp(lrr, lr, np.log(wx['xi']))) * F
+    lo = np.exp(np.interp(lrr, lr, np.log(wx['q16']))) * F
+    hi = np.exp(np.interp(lrr, lr, np.log(wx['q84']))) * F
+    # evolution-parameter error, in quadrature in log space
+    s_eta = abs(math.log10(sz)) * wx['value_err']
     s_lo = np.hypot(np.log10(c / lo), s_eta)
     s_hi = np.hypot(np.log10(hi / c), s_eta)
     return c, c * 10 ** -s_lo, c * 10 ** s_hi
@@ -217,9 +236,9 @@ def waves_xi_at(wx, r, z):
 
 def compare_xi(wx, mag_xi, rmin=None, rmax=None):
     rows = []
-    r_lo, r_hi = wx['r_range']
     for s in mag_xi:
         z = s['z_eff'] if np.isfinite(s['z_eff']) else wx['z_ref']
+        r_lo, r_hi = r_range_at(wx, z)
         c, lo, hi = waves_xi_at(wx, s['x'], z)
         use = (s['y'] > 0) & (s['x'] >= max(r_lo, rmin or 0)) & \
               (s['x'] <= min(r_hi, rmax or np.inf))
@@ -314,7 +333,6 @@ def draw_xi(rows, wx, colours, width=PAGE_W, main_h=2.2, strip_h=0.9,
     fig = plt.figure(figsize=(width, main_h + strip_h))
     gs = fig.add_gridspec(2, n, height_ratios=[main_h, strip_h],
                           hspace=0, wspace=0)
-    r_lo, r_hi = wx['r_range']
     axes = []
     for j, row in enumerate(rows):
         s = row['s']
@@ -324,6 +342,7 @@ def draw_xi(rows, wx, colours, width=PAGE_W, main_h=2.2, strip_h=0.9,
                              sharey=axes[0][1] if axes else None)
         axes.append((ax, ar))
         rg = np.geomspace(s['x'].min() / 1.3, s['x'].max() * 1.3, 200)
+        r_lo, r_hi = r_range_at(wx, row['z'])
         cw, lo, hi = waves_xi_at(wx, rg, row['z'])
         ax.fill_between(rg, lo, hi, color='0.5', alpha=alpha, lw=0)
         ax.plot(rg, cw, color='k', lw=0.9, zorder=2)
@@ -425,7 +444,7 @@ def main(argv=None):
         print(f'  {r["label"]:>13}: {r["dlog_mean"]:+.3f} +- '
               f'{r["dlog_mean_err"]:.3f}, chi2 = {r["chi2"]:.1f} / {r["n"]}')
     print(f'xi(r): Magneticum vs WAVES {wx["ref"]} inference, '
-          f'eta = {wx["eta"]:.2f} +- {wx["eta_err"]:.2f}, '
+          f'{wx["model"]} = {wx["value"]:.2f} +- {wx["value_err"]:.2f}, '
           f'z_ref = {wx["z_ref"]:.3f}, r in '
           f'{wx["r_range"][0]:.2f}-{wx["r_range"][1]:.1f} Mpc/h '
           '[<log10 Mag/WAVES>, chi2 / N]')
