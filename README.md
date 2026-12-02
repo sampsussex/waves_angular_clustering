@@ -17,7 +17,7 @@ analysis/                 code and notebooks, one folder per topic
   kcorrection/            DEVILS-based Z-band k-correction
   luminosity_function/    DEVILS LF fits
   n_z/                    n(z) models and fits
-  xi_r/                   3D ξ(r) and w(θ) for the mocks, Magneticum Limber comparison
+  xi_r/                   3D ξ(r) and w(θ) for the mocks, WAVES vs Magneticum comparison
 plots/<topic>/            figures written by the code (PNGs are git-ignored, PDFs tracked)
 results/<topic>/          small derived products used downstream (mask JSON, fit tables)
 data/                     git-ignored: catalogues, mock outputs, caches
@@ -37,13 +37,13 @@ To keep the data somewhere else, symlink it (`ln -s /path/to/data data`) or set
 Input catalogues are still set as absolute paths near the top of each script
 (laptop: `~/Downloads/...`, cluster: `/mnt/lustre/...`).
 
-Magneticum example:
+Magneticum (needs `$WAVES_DATA/waves_ac/<run>` for the WAVES w(θ)):
 
 ```
-python analysis/xi_r/magneticum_xi_r.py          # -> $WAVES_DATA/magneticum/xi_output
-python analysis/xi_r/w_theta_magneticum.py       # -> $WAVES_DATA/magneticum/wtheta_output
-python analysis/xi_r/compare_magneticum.py --make-nz   # on the machine with the catalogue
-python analysis/xi_r/compare_magneticum.py       # -> plots/xi_r/magneticum/
+python analysis/xi_r/magneticum_xi_r.py          # -> $WAVES_DATA/magnet_xi_r
+python analysis/xi_r/w_theta_magneticum.py       # -> $WAVES_DATA/magnet_w_theta
+python analysis/angular_clustering/limber_scaling_tests.py   # WAVES xi(r) inference
+python analysis/xi_r/compare_magneticum.py       # WAVES vs Magneticum -> plots/xi_r/magneticum/
 ```
 
 ## Plot style

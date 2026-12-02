@@ -1657,72 +1657,75 @@ def run(clustering_results, plot_dir, tag='WWC', region='WWC',
 from common.paths import DATA_DIR, topic_paths  # noqa: E402
 PLOT_DIR, RESULTS_DIR, plot_path, results_path = topic_paths('angular_clustering')
 
-# w(theta) run to analyse: $WAVES_AC_RUN, else $WAVES_DATA/waves_ac/<RUN_NAME>
-# (on the cluster: /mnt/astro-xcs/shared/sp624_backup/angular_clustering_waves/)
 RUN_NAME = '202620307_magslices_total_mask++_final_yesmask_det16'
-results_dir = os.environ.get('WAVES_AC_RUN',
-                             str(DATA_DIR / 'waves_ac' / RUN_NAME))
-plot_dir = str(PLOT_DIR)
-PLOT_DIR.mkdir(parents=True, exist_ok=True)
 
-all_results = []
-for fname in os.listdir(results_dir):
-    if fname.endswith('.json'):
-        with open(os.path.join(results_dir, fname)) as f:
-            all_results.append(json.load(f))
 
-lf = aasdh_gama_lf()
+if __name__ == '__main__':
+    # w(theta) run to analyse: $WAVES_AC_RUN, else $WAVES_DATA/waves_ac/<RUN_NAME>
+    # (on the cluster: /mnt/astro-xcs/shared/sp624_backup/angular_clustering_waves/)
+    results_dir = os.environ.get('WAVES_AC_RUN',
+                                 str(DATA_DIR / 'waves_ac' / RUN_NAME))
+    plot_dir = str(PLOT_DIR)
+    PLOT_DIR.mkdir(parents=True, exist_ok=True)
 
-plots = AngularClusteringPlots(
-    all_results,
-    num_panels=3,
-    lf=lf,
-    include_nz_errors=True,
-    n_lf_draws=200,
-    kcorr=0.0,
-    evolution=None,
-    band_alpha=0.3,
-    plot_dir=plot_dir,        # NEW: every figure/table/pickle goes here
-    use_tex=True,             # falls back to mathtext if latex is missing
-)
+    all_results = []
+    for fname in os.listdir(results_dir):
+        if fname.endswith('.json'):
+            with open(os.path.join(results_dir, fname)) as f:
+                all_results.append(json.load(f))
 
-# --- Combine north + south --------------------------------------------------
-plots.combine_regions(('WWN', 'WWS'), weights='inverse_variance')
+    lf = aasdh_gama_lf()
 
-common = {
-    'survey_depth':       ['16<Z<17.5', '17.5<Z<18.5', '18.5<Z<19.5',
-                           '19.5<Z<20.5', '20.5<Z<21.25'],
-    'star_gal_method':    ['TOPZ/SFM/R50'],
-    'target_selection':   ['galaxy'],
-    'ghostmask_selection':['with ghostmask'],
-}
-plots.assign_results_to_panel(0, {**common, 'region': ['WWN+WWS']})
-plots.assign_results_to_panel(1, {**common, 'region': ['WWN']})
-plots.assign_results_to_panel(2, {**common, 'region': ['WWS']})
+    plots = AngularClusteringPlots(
+        all_results,
+        num_panels=3,
+        lf=lf,
+        include_nz_errors=True,
+        n_lf_draws=200,
+        kcorr=0.0,
+        evolution=None,
+        band_alpha=0.3,
+        plot_dir=plot_dir,        # NEW: every figure/table/pickle goes here
+        use_tex=True,             # falls back to mathtext if latex is missing
+    )
 
-fit_kwargs = {'fit_space': 'linear'}      # 'cov_mode' removed; e.g. add 'theta_max': 3
+    # --- Combine north + south --------------------------------------------------
+    plots.combine_regions(('WWN', 'WWS'), weights='inverse_variance')
 
-plots.plot_nz(0, name='nz')               # -> plot_dir/nz.pdf
+    common = {
+        'survey_depth':       ['16<Z<17.5', '17.5<Z<18.5', '18.5<Z<19.5',
+                               '19.5<Z<20.5', '20.5<Z<21.25'],
+        'star_gal_method':    ['TOPZ/SFM/R50'],
+        'target_selection':   ['galaxy'],
+        'ghostmask_selection':['with ghostmask'],
+    }
+    plots.assign_results_to_panel(0, {**common, 'region': ['WWN+WWS']})
+    plots.assign_results_to_panel(1, {**common, 'region': ['WWN']})
+    plots.assign_results_to_panel(2, {**common, 'region': ['WWS']})
 
-# --- chi^2 minimisation for eta ----------------------------------------------
-eta_fit = plots.fit_eta(
-    0, ref_bin='18.5<Z<19.5', fit_kwargs=fit_kwargs,
-    eta_range=(-2, 6), n_grid=33,
-    theta_min=None, theta_max=None,
-    slices=None,
-    name='eta_WWC')                       # -> plot_dir/eta_WWC.pdf
+    fit_kwargs = {'fit_space': 'linear'}      # 'cov_mode' removed; e.g. add 'theta_max': 3
 
-# use the best-fit eta for the scaling plots
-plots.set_evolution(make_eta_evolution(eta_fit['eta'], eta_fit['z_ref']))
+    plots.plot_nz(0, name='nz')               # -> plot_dir/nz.pdf
 
-for panel, tag in [(0, 'WWC')]:
-    plots.plot_maddox_scaling_test(
-        panel, ref_bin='18.5<Z<19.5', fit_kwargs=fit_kwargs,
-        name=f'maddox_{tag}',             # -> plot_dir/maddox_WWC.pdf
-        xlim=(3e-3, 10), resid_ylim=(-0.3, 0.3),
-        nz_band_centre='model', show_model=True)   # printed_sign=True to compare
-    plots.plot_xi_fit(name=f'xi_fit_{tag}')        # -> plot_dir/xi_fit_WWC.pdf
+    # --- chi^2 minimisation for eta ----------------------------------------------
+    eta_fit = plots.fit_eta(
+        0, ref_bin='18.5<Z<19.5', fit_kwargs=fit_kwargs,
+        eta_range=(-2, 6), n_grid=33,
+        theta_min=None, theta_max=None,
+        slices=None,
+        name='eta_WWC')                       # -> plot_dir/eta_WWC.pdf
 
-# --- tables and saved results ------------------------------------------------
-plots.write_tables(maddox='maddox_WWC', eta='eta_WWC')   # -> maddox_tables.tex
-plots.save_products('maddox_results.pkl')                # -> plot_dir/maddox_results.pkl
+    # use the best-fit eta for the scaling plots
+    plots.set_evolution(make_eta_evolution(eta_fit['eta'], eta_fit['z_ref']))
+
+    for panel, tag in [(0, 'WWC')]:
+        plots.plot_maddox_scaling_test(
+            panel, ref_bin='18.5<Z<19.5', fit_kwargs=fit_kwargs,
+            name=f'maddox_{tag}',             # -> plot_dir/maddox_WWC.pdf
+            xlim=(3e-3, 10), resid_ylim=(-0.3, 0.3),
+            nz_band_centre='model', show_model=True)   # printed_sign=True to compare
+        plots.plot_xi_fit(name=f'xi_fit_{tag}')        # -> plot_dir/xi_fit_WWC.pdf
+
+    # --- tables and saved results ------------------------------------------------
+    plots.write_tables(maddox='maddox_WWC', eta='eta_WWC')   # -> maddox_tables.tex
+    plots.save_products('maddox_results.pkl')                # -> plot_dir/maddox_results.pkl

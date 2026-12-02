@@ -43,7 +43,12 @@ PLOT_DIR, RESULTS_DIR, plot_path, results_path = topic_paths('xi_r')
 
 PARQUET = '/mnt/lustre/projects/astro/general/sp624/magneticum/galaxies.parquet'
 
-MAG_COL = 'm_z'
+# Parquet magnitudes are already AB (rest-frame r-K ~ 0.95, J-K ~ 0 for
+# massive galaxies), with no k-correction (kcorr_z = 0). m_z has NO dust;
+# mdust_z = m_z + A_z. mdust_z reproduces the GAMA-LF Z counts and n(z) of
+# the WAVES slices; m_z gives ~1.4x too many galaxies.
+MAG_COL = 'mdust_z'
+MAG_OFFSET = 0.0       # added to MAG_COL before cutting (tests only)
 Z_COL = 'z_true'
 
 # (mag_min, mag_max); None = no limit on that side.  mag_min <= m < mag_max
@@ -150,7 +155,7 @@ def run_sample(df, box, mag_min, mag_max, out_dir, r_edges,
                factor, nthreads, n_jk, seed):
     lo = 'x' if mag_min is None else f'{mag_min:.2f}'
     hi = 'x' if mag_max is None else f'{mag_max:.2f}'
-    tag = f'{MAG_COL}_{lo}-{hi}'
+    tag = f'{MAG_COL}{MAG_OFFSET:+.2f}_{lo}-{hi}' if MAG_OFFSET else f'{MAG_COL}_{lo}-{hi}'
 
     m = np.ones(len(df), dtype=bool)
     if mag_min is not None:
@@ -209,6 +214,7 @@ def load_data(path):
     df = pd.read_parquet(path, columns=cols)
     for c in cols:
         df[c] = df[c].astype(np.float64)
+    df[MAG_COL] += MAG_OFFSET
     ok = np.isfinite(df[cols].values).all(axis=1) & (df[Z_COL] > 0)
     return df.loc[ok].reset_index(drop=True)
 
@@ -216,7 +222,7 @@ def load_data(path):
 if __name__ == '__main__':
     p = argparse.ArgumentParser()
     p.add_argument('--input', default=PARQUET)
-    p.add_argument('--outdir', default=str(DATA_DIR / 'magneticum' / 'xi_output'))
+    p.add_argument('--outdir', default=str(DATA_DIR / 'magnet_xi_r'))
     p.add_argument('--rmin', type=float, default=0.1, help='Mpc/h')
     p.add_argument('--rmax', type=float, default=50.0, help='Mpc/h')
     p.add_argument('--nbins', type=int, default=15)
@@ -224,7 +230,13 @@ if __name__ == '__main__':
     p.add_argument('--nthreads', type=int, default=4)
     p.add_argument('--njk', type=int, default=10)
     p.add_argument('--seed', type=int, default=42)
+    p.add_argument('--mag-col', default=MAG_COL,
+                   help='magnitude column to cut on (m_z = no dust)')
+    p.add_argument('--mag-offset', type=float, default=MAG_OFFSET,
+                   help='added to the magnitudes before cutting '
+                        '(e.g. to test a zero-point shift)')
     a = p.parse_args()
+    MAG_COL, MAG_OFFSET = a.mag_col, a.mag_offset
 
     os.makedirs(a.outdir, exist_ok=True)
     r_edges = np.logspace(np.log10(a.rmin), np.log10(a.rmax), a.nbins + 1)

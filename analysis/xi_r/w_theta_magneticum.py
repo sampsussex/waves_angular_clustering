@@ -1,7 +1,7 @@
 """
 Angular correlation function w(theta) for the Magneticum lightcone mock.
 
- - Magnitude bins on `m_z`:
+ - Magnitude bins on `mdust_z` (dust-attenuated; see MAG_COL):
         16 < m < 17.5,  17.5 < m < 18.5,  18.5 < m < 19.5,
         19.5 < m < 20.5, 20.5 < m < 21.25, 21.25 < m < 22
  - Randoms: uniform on the sky inside the RA/Dec rectangle given by the
@@ -13,7 +13,7 @@ Angular correlation function w(theta) for the Magneticum lightcone mock.
 Dependencies:  pip install treecorr pandas pyarrow numpy
 
 Usage:
-    python w_theta_magneticum.py   # -> $WAVES_DATA/magneticum/wtheta_output
+    python w_theta_magneticum.py   # -> $WAVES_DATA/magnet_w_theta
 """
 
 import os
@@ -32,7 +32,12 @@ PLOT_DIR, RESULTS_DIR, plot_path, results_path = topic_paths('xi_r')
 # ---------------------------------------------------------------------------
 
 PARQUET = '/mnt/lustre/projects/astro/general/sp624/magneticum/galaxies.parquet'
-MAG_COL = 'm_z'
+# Parquet magnitudes are already AB (rest-frame r-K ~ 0.95, J-K ~ 0 for
+# massive galaxies), with no k-correction (kcorr_z = 0). m_z has NO dust;
+# mdust_z = m_z + A_z. mdust_z reproduces the GAMA-LF Z counts and n(z) of
+# the WAVES slices; m_z gives ~1.4x too many galaxies.
+MAG_COL = 'mdust_z'
+MAG_OFFSET = 0.0       # added to MAG_COL before cutting (tests only)
 
 MAG_BINS = [
     (16.0, 17.5),
@@ -79,7 +84,8 @@ def make_nn(theta_min, theta_max, nbins, bin_slop, nthreads):
 
 def run_bin(df, box, mag_min, mag_max, out_dir, theta_min, theta_max, nbins,
             bin_slop, factor, nthreads, n_jk, seed):
-    tag = f'{MAG_COL}_{mag_min:.2f}-{mag_max:.2f}'
+    col = f'{MAG_COL}{MAG_OFFSET:+.2f}' if MAG_OFFSET else MAG_COL
+    tag = f'{col}_{mag_min:.2f}-{mag_max:.2f}'
     m = (df[MAG_COL].values >= mag_min) & (df[MAG_COL].values < mag_max)
     data = df.loc[m]
     d_ra = np.array(data['ra_deg'].values, dtype=np.float64) % 360.0
@@ -140,6 +146,7 @@ def load_data(path):
     df = pd.read_parquet(path, columns=cols)
     for c in cols:
         df[c] = df[c].astype(np.float64)
+    df[MAG_COL] += MAG_OFFSET
     ok = np.isfinite(df[cols].values).all(axis=1)
     return df.loc[ok].reset_index(drop=True)
 
@@ -147,7 +154,7 @@ def load_data(path):
 if __name__ == '__main__':
     p = argparse.ArgumentParser()
     p.add_argument('--input', default=PARQUET)
-    p.add_argument('--outdir', default=str(DATA_DIR / 'magneticum' / 'wtheta_output'))
+    p.add_argument('--outdir', default=str(DATA_DIR / 'magnet_w_theta'))
     p.add_argument('--thmin', type=float, default=0.01, help='deg')
     p.add_argument('--thmax', type=float, default=5.0, help='deg')
     p.add_argument('--nbins', type=int, default=15)
@@ -158,7 +165,13 @@ if __name__ == '__main__':
     p.add_argument('--nthreads', type=int, default=4)
     p.add_argument('--njk', type=int, default=10)
     p.add_argument('--seed', type=int, default=42)
+    p.add_argument('--mag-col', default=MAG_COL,
+                   help='magnitude column to cut on (m_z = no dust)')
+    p.add_argument('--mag-offset', type=float, default=MAG_OFFSET,
+                   help='added to the magnitudes before cutting '
+                        '(e.g. to test a zero-point shift)')
     a = p.parse_args()
+    MAG_COL, MAG_OFFSET = a.mag_col, a.mag_offset
 
     os.makedirs(a.outdir, exist_ok=True)
 
