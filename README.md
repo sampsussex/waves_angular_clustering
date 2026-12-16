@@ -46,6 +46,18 @@ python analysis/angular_clustering/limber_scaling_tests.py   # WAVES xi(r) infer
 python analysis/xi_r/compare_magneticum.py       # WAVES vs Magneticum -> plots/xi_r/magneticum/
 ```
 
+CosmoDC2 (run on the cluster; needs the extracted `cosmodc2_zlt22p5.parquet`,
+path set in `analysis/xi_r/cosmodc2_common.py` or passed with `--input`, plus
+`treecorr`). Both use the unlensed `ra_true`, `dec_true`,
+`redshift_true` and `mag_true_z_lsst`, the same magnitude samples as
+Magneticum, and cut to RA 50–73°, Dec −44 to −26° (randoms uniform in that
+box):
+
+```
+python analysis/xi_r/cosmodc2_xi_r.py --nthreads 32      # -> $WAVES_DATA/cosmodc2_xi_r
+python analysis/xi_r/w_theta_cosmodc2.py --nthreads 32   # -> $WAVES_DATA/cosmodc2_w_theta
+```
+
 `limber_scaling_tests.py` options:
 - `--method repo` (default): Limber projection, double power-law ξ(r), and
   two-slope scaling at the fitted slopes.
