@@ -56,7 +56,11 @@ box):
 ```
 python analysis/xi_r/cosmodc2_xi_r.py --nthreads 32      # -> $WAVES_DATA/cosmodc2_xi_r
 python analysis/xi_r/w_theta_cosmodc2.py --nthreads 32   # -> $WAVES_DATA/cosmodc2_w_theta
+python analysis/xi_r/compare_cosmodc2.py                 # WAVES vs CosmoDC2 -> plots/xi_r/cosmodc2/
 ```
+
+`compare_cosmodc2.py` runs the same comparison as `compare_magneticum.py`
+(it reuses its functions), reading the CosmoDC2 output folders instead.
 
 `limber_scaling_tests.py` options:
 - `--method repo` (default): Limber projection, double power-law ξ(r), and

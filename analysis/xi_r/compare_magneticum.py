@@ -268,7 +268,8 @@ def _strip_ylim(*arrays, floor=0.2, cap=1.0):
     return -m, m
 
 
-def draw_w(rows, colours, width=COL_W, main_h=2.3, strip_h=0.6, alpha=0.3):
+def draw_w(rows, colours, width=COL_W, main_h=2.3, strip_h=0.6, alpha=0.3,
+           mock='Magneticum'):
     """Top: WAVES points, Magneticum line + jackknife band.
     Strips: log10(w_WAVES / w_Mag); band = Magneticum error."""
     n = len(rows)
@@ -318,7 +319,7 @@ def draw_w(rows, colours, width=COL_W, main_h=2.3, strip_h=0.6, alpha=0.3):
          plt.Line2D([], [], color='0.3', lw=0.9)]
     leg = ax0.legend(loc='lower left', ncol=2, fontsize='x-small')
     ax0.add_artist(leg)
-    ax0.legend(h, ['WAVES', 'Magneticum'], loc='upper right',
+    ax0.legend(h, ['WAVES', mock], loc='upper right',
                fontsize='x-small')
     fig.align_ylabels([ax0] + raxes)
     no_grid(ax0, *raxes)
@@ -326,7 +327,7 @@ def draw_w(rows, colours, width=COL_W, main_h=2.3, strip_h=0.6, alpha=0.3):
 
 
 def draw_xi(rows, wx, colours, width=PAGE_W, main_h=2.2, strip_h=0.9,
-            alpha=0.3):
+            alpha=0.3, mock='Magneticum'):
     """One column per Magneticum sample: measured xi(r) (points) against the
     WAVES-inferred xi(r) at that sample's z_eff (line + band)."""
     n = len(rows)
@@ -377,19 +378,19 @@ def draw_xi(rows, wx, colours, width=PAGE_W, main_h=2.2, strip_h=0.9,
     axes[0][1].set_ylabel(r'$\Delta\log_{10}\xi$')
     h = [plt.Line2D([], [], color='0.3', marker='o', ls='', ms=MS),
          plt.Line2D([], [], color='k', lw=0.9)]
-    axes[0][0].legend(h, ['Magneticum', f'WAVES ({mag_label(wx["ref"])})'],
+    axes[0][0].legend(h, [mock, f'WAVES ({mag_label(wx["ref"])})'],
                       loc='lower left', fontsize='x-small')
     fig.align_ylabels([axes[0][0], axes[0][1]])
     return fig
 
 
-def write_table(w_rows, xi_rows, wx, path):
+def write_table(w_rows, xi_rows, wx, path, mock='Magneticum'):
     L = [r'\begin{table}', r'\centering',
-         r'\caption{Magneticum against WAVES. $\langle\Delta\log_{10}\rangle$ '
-         r'is the inverse-variance mean of $\log_{10}$(WAVES/Magneticum) for '
-         r'$w(\theta)$ and $\log_{10}$(Magneticum/WAVES) for $\xi(r)$; '
+         rf'\caption{{{mock} against WAVES. $\langle\Delta\log_{{10}}\rangle$ '
+         rf'is the inverse-variance mean of $\log_{{10}}$(WAVES/{mock}) for '
+         rf'$w(\theta)$ and $\log_{{10}}$({mock}/WAVES) for $\xi(r)$; '
          r'$\chi^2$ uses diagonal errors from both.}',
-         r'\label{tab:waves_magneticum}', r'\begin{tabular}{lcccc}', r'\hline',
+         rf'\label{{tab:waves_{mock.lower()}}}', r'\begin{tabular}{lcccc}', r'\hline',
          r'Slice & Statistic & $\langle\Delta\log_{10}\rangle$ & $\chi^2$ '
          r'& $N$ \\', r'\hline']
     for r in w_rows:
@@ -407,15 +408,20 @@ def write_table(w_rows, xi_rows, wx, path):
 
 
 # ---------------------------------------------------------------------------
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+def main(argv=None, mock='Magneticum', xi_dir=XI_DIR, w_dir=W_DIR,
+         plot_dir=PLOT_DIR, description=None):
+    """Shared driver: compare_cosmodc2.py calls it with the CosmoDC2 name and
+    folders. Output files are named w_waves_vs_<mock>.pdf etc."""
+    stem = mock.lower()
+    ap = argparse.ArgumentParser(description=description
+                                 or __doc__.split('\n')[0])
     ap.add_argument('--waves-run', default=WAVES_RUN,
                     help='folder of WAVES w(theta) JSONs')
     ap.add_argument('--waves-pkl', default=WAVES_PKL,
                     help='limber_scaling_tests products (maddox_results.pkl)')
-    ap.add_argument('--xi-dir', default=XI_DIR)
-    ap.add_argument('--w-dir', default=W_DIR)
-    ap.add_argument('--plot-dir', default=PLOT_DIR)
+    ap.add_argument('--xi-dir', default=xi_dir)
+    ap.add_argument('--w-dir', default=w_dir)
+    ap.add_argument('--plot-dir', default=plot_dir)
     ap.add_argument('--thmin', type=float, default=None,
                     help='theta range for the w chi^2 [deg]')
     ap.add_argument('--thmax', type=float, default=None)
@@ -438,30 +444,31 @@ def main(argv=None):
     colours = slice_colours([r['label'] for r in w_rows]
                             + [r['label'] for r in xi_rows])
 
-    print(f'w(theta): WAVES {wx["region"]} vs Magneticum '
-          '[<log10 WAVES/Mag>, chi2 / N]')
+    print(f'w(theta): WAVES {wx["region"]} vs {mock} '
+          f'[<log10 WAVES/{mock}>, chi2 / N]')
     for r in w_rows:
         print(f'  {r["label"]:>13}: {r["dlog_mean"]:+.3f} +- '
               f'{r["dlog_mean_err"]:.3f}, chi2 = {r["chi2"]:.1f} / {r["n"]}')
-    print(f'xi(r): Magneticum vs WAVES {wx["ref"]} inference, '
+    print(f'xi(r): {mock} vs WAVES {wx["ref"]} inference, '
           f'{wx["model"]} = {wx["value"]:.2f} +- {wx["value_err"]:.2f}, '
           f'z_ref = {wx["z_ref"]:.3f}, r in '
           f'{wx["r_range"][0]:.2f}-{wx["r_range"][1]:.1f} Mpc/h '
-          '[<log10 Mag/WAVES>, chi2 / N]')
+          f'[<log10 {mock}/WAVES>, chi2 / N]')
     for r in xi_rows:
         print(f'  {r["label"]:>13} (z_eff {r["z"]:.3f}): '
               f'{r["dlog_mean"]:+.3f} +- {r["dlog_mean_err"]:.3f}, '
               f'chi2 = {r["chi2"]:.1f} / {r["n"]}')
 
-    fig = draw_w(w_rows, colours)
-    fig.savefig(os.path.join(a.plot_dir, 'w_waves_vs_magneticum.pdf'))
-    fig = draw_xi(xi_rows, wx, colours)
-    fig.savefig(os.path.join(a.plot_dir, 'xi_waves_vs_magneticum.pdf'))
-    write_table(w_rows, xi_rows, wx,
-                os.path.join(a.plot_dir, 'waves_vs_magneticum.tex'))
+    names = [f'w_waves_vs_{stem}.pdf', f'xi_waves_vs_{stem}.pdf',
+             f'waves_vs_{stem}.tex']
+    fig = draw_w(w_rows, colours, mock=mock)
+    fig.savefig(os.path.join(a.plot_dir, names[0]))
+    fig = draw_xi(xi_rows, wx, colours, mock=mock)
+    fig.savefig(os.path.join(a.plot_dir, names[1]))
+    write_table(w_rows, xi_rows, wx, os.path.join(a.plot_dir, names[2]),
+                mock=mock)
     plt.close('all')
-    print(f'wrote w_waves_vs_magneticum.pdf, xi_waves_vs_magneticum.pdf, '
-          f'waves_vs_magneticum.tex to {a.plot_dir}')
+    print(f'wrote {", ".join(names)} to {a.plot_dir}')
 
 
 if __name__ == '__main__':
