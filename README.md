@@ -62,6 +62,14 @@ python analysis/xi_r/compare_cosmodc2.py                 # WAVES vs CosmoDC2 -> 
 `compare_cosmodc2.py` runs the same comparison as `compare_magneticum.py`
 (it reuses its functions), reading the CosmoDC2 output folders instead.
 
+n(z) check (runs locally in ~20 s): the LF n(z) used by
+`limber_scaling_tests.py`, with its 1σ band, against the WAVES-N photo-z and
+CosmoDC2 n(z) in the six w(θ) slices:
+
+```
+python analysis/n_z/nz_lf_photoz_cosmodc2.py     # -> plots/n_z/nz_lf_photoz_cosmodc2.pdf
+```
+
 `limber_scaling_tests.py` options:
 - `--method repo` (default): Limber projection, double power-law ξ(r), and
   two-slope scaling at the fitted slopes.
